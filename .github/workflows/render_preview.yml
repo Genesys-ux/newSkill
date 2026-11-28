@@ -52,8 +52,15 @@ jobs:
         if: steps.cache-blender.outputs.cache-hit != 'true'
         run: |
           mkdir -p ~/blender-4.2
-          wget -q "https://download.blender.org/release/Blender4.2/blender-4.2.16-linux-x64.tar.xz" -O /tmp/blender.tar.xz || \
-          wget -q "https://download.blender.org/release/Blender4.2/blender-4.2.0-linux-x64.tar.xz" -O /tmp/blender.tar.xz
+          for URL in \
+            "https://download.blender.org/release/Blender4.2/blender-4.2.16-linux-x64.tar.xz" \
+            "https://mirror.clarkson.edu/blender/release/Blender4.2/blender-4.2.16-linux-x64.tar.xz" \
+            "https://ftp.nluug.nl/pub/graphics/blender/release/Blender4.2/blender-4.2.16-linux-x64.tar.xz" \
+            "https://download.blender.org/release/Blender4.2/blender-4.2.0-linux-x64.tar.xz"; do
+            if curl -fL --retry 5 --retry-delay 4 --retry-all-errors "$URL" -o /tmp/blender.tar.xz; then
+              break
+            fi
+          done
           tar -xf /tmp/blender.tar.xz --strip-components=1 -C ~/blender-4.2
           rm -f /tmp/blender.tar.xz
 
@@ -135,8 +142,15 @@ jobs:
         if: steps.cache-blender.outputs.cache-hit != 'true'
         run: |
           mkdir -p ~/blender-4.2
-          wget -q "https://download.blender.org/release/Blender4.2/blender-4.2.16-linux-x64.tar.xz" -O /tmp/blender.tar.xz || \
-          wget -q "https://download.blender.org/release/Blender4.2/blender-4.2.0-linux-x64.tar.xz" -O /tmp/blender.tar.xz
+          for URL in \
+            "https://download.blender.org/release/Blender4.2/blender-4.2.16-linux-x64.tar.xz" \
+            "https://mirror.clarkson.edu/blender/release/Blender4.2/blender-4.2.16-linux-x64.tar.xz" \
+            "https://ftp.nluug.nl/pub/graphics/blender/release/Blender4.2/blender-4.2.16-linux-x64.tar.xz" \
+            "https://download.blender.org/release/Blender4.2/blender-4.2.0-linux-x64.tar.xz"; do
+            if curl -fL --retry 5 --retry-delay 4 --retry-all-errors "$URL" -o /tmp/blender.tar.xz; then
+              break
+            fi
+          done
           tar -xf /tmp/blender.tar.xz --strip-components=1 -C ~/blender-4.2
           rm -f /tmp/blender.tar.xz
 
