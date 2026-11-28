@@ -7,18 +7,18 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KF_DIR = os.path.join(ROOT, "build", "keyframes")
 
 LABELS = {
-    "scene_01_diomede_f0018.png": "1A. Hook: Holo Globe (0.6s)",
-    "scene_01_diomede_f0125.png": "1B. Diomede: Raka Close-up (4.2s)",
-    "scene_01_diomede_f0455.png": "1C. Bering: Date Line + Nuka (15.2s)",
-    "scene_02_coober_f0580.png":  "2A. Coober Pedy: 45°C Surface (19.3s)",
-    "scene_02_coober_f0795.png":  "2B. Cutaway Dugout Opal Cafe (26.5s)",
-    "scene_03_thimphu_f0934.png": "3A. Thimphu: No Traffic Light (31.1s)",
-    "scene_03_thimphu_f1110.png": "3B. Thimphu: Tashi 360 Booth (37.0s)",
-    "scene_04_giethoorn_f1320.png": "4A. Giethoorn: Under Bridge (44.0s)",
-    "scene_04_giethoorn_f1470.png": "4B. Giethoorn: Anouk & Boat (49.0s)",
-    "scene_05_nara_f1600.png":    "5A. Nara: Torii & Lanterns (53.3s)",
-    "scene_05_nara_f1858.png":    "5B. Nara: 3 Bowing Sika Deer (61.9s)",
-    "scene_05_nara_f2065.png":    "5C. Outro: Cheeky Deer + Title (68.8s)",
+    "scene_01_diomede_f0016.png":   "1A. Hook: Clean Raka + Arctic Dusk (0.5s)",
+    "scene_01_diomede_f0125.png":   "1B. Diomede: Raka & Snowy Village (4.2s)",
+    "scene_01_diomede_f0462.png":   "1C. 2 Islands + SENIN/SELASA + Nuka (15.4s)",
+    "scene_02_coober_f0585.png":    "2A. Coober Pedy: Sign & 45°C Noon (19.5s)",
+    "scene_02_coober_f0800.png":    "2B. Vaulted Dugout Opal Cafe (26.7s)",
+    "scene_03_thimphu_f0934.png":   "3A. Thimphu: Himalaya & No Light (31.1s)",
+    "scene_03_thimphu_f1105.png":   "3B. Thimphu: Tashi Open Booth 360 (36.8s)",
+    "scene_04_giethoorn_f1335.png": "4A. Giethoorn: Boat Under Bridge (44.5s)",
+    "scene_04_giethoorn_f1504.png": "4B. Giethoorn: Open Mailbox Toss (50.1s)",
+    "scene_05_nara_f1595.png":      "5A. Nara: Crisp Torii & Maples (53.2s)",
+    "scene_05_nara_f1852.png":      "5B. Nara: Raka & 3 Bowing Deer (61.7s)",
+    "scene_05_nara_f2070.png":      "5C. Outro: Cheeky Deer + Safe Title (69.0s)",
 }
 
 

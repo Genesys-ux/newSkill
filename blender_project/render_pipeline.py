@@ -33,13 +33,13 @@ SCENE_MODULES = {
     "scene_05_nara": scene_05_nara,
 }
 
-# Hero Keyframes for instant multi-location visual audit (covers hook, cutaway, 360 orbit, canal, bowing deer & outro!)
+# Hero Keyframes for instant multi-location visual audit (covers hook, cutaway, open Tashi booth, canal boat, open mailbox, bowing deer & safe outro!)
 AUDIT_KEYFRAMES = {
-    "scene_01_diomede": [18, 125, 455],
-    "scene_02_coober":  [580, 795],
-    "scene_03_thimphu": [934, 1110],
-    "scene_04_giethoorn": [1320, 1470],
-    "scene_05_nara":    [1600, 1858, 2065],
+    "scene_01_diomede":   [16, 125, 462],
+    "scene_02_coober":    [585, 800],
+    "scene_03_thimphu":   [934, 1105],
+    "scene_04_giethoorn": [1335, 1504],
+    "scene_05_nara":      [1595, 1852, 2070],
 }
 
 
