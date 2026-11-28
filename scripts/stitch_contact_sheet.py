@@ -1,4 +1,8 @@
-"""Build a crisp 4x3 visual audit contact sheet from all 12 rendered Blender 4.2 keyframes."""
+"""
+stitch_contact_sheet.py — Generates TWO crisp visual audit sheets from the rendered Blender 4.2 PNGs:
+  1. verification_8_interactions_sheet.png (4x2 high-res grid of the exact 8 mandatory interaction verification frames!)
+  2. audit_contact_sheet.png (4x3 complete 5-location overview!)
+"""
 import glob
 import os
 from PIL import Image, ImageDraw, ImageFont
@@ -6,58 +10,80 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KF_DIR = os.path.join(ROOT, "build", "keyframes")
 
+INTERACTION_8_ORDER = [
+    ("scene_02_coober_f0766.png",    "1A. Coober Bar: Jack Pushes Glass (25.5s)"),
+    ("scene_02_coober_f0808.png",    "1B. Coober Bar: Raka Catches Glass (26.9s)"),
+    ("scene_03_thimphu_f1085.png",   "2A. Thimphu: Tashi STOP A / GO B (36.2s)"),
+    ("scene_03_thimphu_f1148.png",   "2B. Thimphu: Tashi Conducts Swap (38.3s)"),
+    ("scene_04_giethoorn_f1342.png", "3A. Giethoorn: Boat_Root Locked (44.7s)"),
+    ("scene_04_giethoorn_f1492.png", "3B. Giethoorn: Parabola Mailbox Toss (49.7s)"),
+    ("scene_05_nara_f1852.png",      "4A. Nara: 3 Spaced Deer Bowing (61.7s)"),
+    ("scene_05_nara_f1894.png",      "4B. Nara: Deer Nibbles Senbei (63.1s)"),
+]
+
 LABELS = {
-    "scene_01_diomede_f0016.png":   "1A. Hook: Clean Raka + Arctic Dusk (0.5s)",
-    "scene_01_diomede_f0125.png":   "1B. Diomede: Raka & Snowy Village (4.2s)",
-    "scene_01_diomede_f0462.png":   "1C. 2 Islands + SENIN/SELASA + Nuka (15.4s)",
-    "scene_02_coober_f0585.png":    "2A. Coober Pedy: Sign & 45°C Noon (19.5s)",
-    "scene_02_coober_f0800.png":    "2B. Vaulted Dugout Opal Cafe (26.7s)",
-    "scene_03_thimphu_f0934.png":   "3A. Thimphu: Himalaya & No Light (31.1s)",
-    "scene_03_thimphu_f1105.png":   "3B. Thimphu: Tashi Open Booth 360 (36.8s)",
-    "scene_04_giethoorn_f1335.png": "4A. Giethoorn: Boat Under Bridge (44.5s)",
-    "scene_04_giethoorn_f1504.png": "4B. Giethoorn: Open Mailbox Toss (50.1s)",
-    "scene_05_nara_f1595.png":      "5A. Nara: Crisp Torii & Maples (53.2s)",
-    "scene_05_nara_f1852.png":      "5B. Nara: Raka & 3 Bowing Deer (61.7s)",
-    "scene_05_nara_f2070.png":      "5C. Outro: Cheeky Deer + Safe Title (69.0s)",
+    "scene_01_diomede_f0016.png":   "0A. Diomede Hook + Dusk Sky (0.5s)",
+    "scene_01_diomede_f0462.png":   "0B. Diomede: 2 Islands + Nuka (15.4s)",
+    **dict(INTERACTION_8_ORDER),
+    "scene_05_nara_f1600.png":      "5A. Nara: Crisp Torii & Forest (53.3s)",
+    "scene_05_nara_f2065.png":      "5B. Outro: Cheeky Deer + Title (68.8s)",
 }
+
+
+def _load_fonts():
+    for fpath in (
+        "C:/Windows/Fonts/segoeuib.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ):
+        if os.path.exists(fpath):
+            return ImageFont.truetype(fpath, 28), ImageFont.truetype(fpath, 17)
+    d = ImageFont.load_default()
+    return d, d
+
+
+def _build_grid(items, cols, rows, cw, ch, title, out_path):
+    ft, fl = _load_fonts()
+    pad = 18
+    sheet = Image.new("RGB", (pad + cols * (cw + pad), 80 + rows * (ch + 44 + pad)), (18, 16, 26))
+    draw = ImageDraw.Draw(sheet)
+    draw.text((24, 22), title, font=ft, fill=(248, 245, 252))
+    for i, (fp, label) in enumerate(items[: cols * rows]):
+        r, c = divmod(i, cols)
+        x = pad + c * (cw + pad)
+        y = 80 + r * (ch + 44 + pad)
+        im = Image.open(fp).convert("RGB").resize((cw, ch), Image.Resampling.LANCZOS)
+        sheet.paste(im, (x, y))
+        draw.rectangle([x, y, x + cw, y + ch], outline=(105, 96, 138), width=2)
+        draw.text((x + 6, y + ch + 8), label, font=fl, fill=(205, 238, 255))
+    sheet.save(out_path, quality=94)
+    print("Saved:", out_path)
 
 
 def main():
     files = sorted(glob.glob(os.path.join(KF_DIR, "scene_*.png")))
     if not files:
         raise RuntimeError("No keyframes found in " + KF_DIR)
-    cw, ch = 360, 640
-    cols, rows = 4, 3
-    pad = 18
-    sheet = Image.new("RGB", (pad + cols * (cw + pad), 80 + rows * (ch + 44 + pad)), (20, 18, 28))
-    draw = ImageDraw.Draw(sheet)
-    ft = fl = None
-    for fpath in (
-        "C:/Windows/Fonts/segoeuib.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-    ):
-        if os.path.exists(fpath):
-            ft = ImageFont.truetype(fpath, 28)
-            fl = ImageFont.truetype(fpath, 17)
-            break
-    if ft is None:
-        ft = fl = ImageFont.load_default()
 
-    draw.text((24, 22), "BLENDER 4.2 EEVEE NEXT — 5-LOCATION VISUAL AUDIT SHEET (9:16 HYBRID 2.5D + 3D)", font=ft, fill=(248, 245, 252))
+    # 1) Dedicated 4x2 High-Res Sheet for the 8 Mandatory Interaction Verification Frames!
+    inter_items = []
+    for bn, lbl in INTERACTION_8_ORDER:
+        fp = os.path.join(KF_DIR, bn)
+        if os.path.exists(fp):
+            inter_items.append((fp, lbl))
+    if inter_items:
+        _build_grid(
+            inter_items, cols=4, rows=2, cw=420, ch=746,
+            title="8-FRAME INTERACTION VERIFICATION SHEET (COOBER BAR • THIMPHU TASHI • GIETHOORN BOAT • NARA DEER)",
+            out_path=os.path.join(KF_DIR, "verification_8_interactions_sheet.png"),
+        )
 
-    for i, fp in enumerate(files[:12]):
-        r, c = divmod(i, cols)
-        x = pad + c * (cw + pad)
-        y = 80 + r * (ch + 44 + pad)
-        im = Image.open(fp).convert("RGB").resize((cw, ch), Image.Resampling.LANCZOS)
-        sheet.paste(im, (x, y))
-        draw.rectangle([x, y, x + cw, y + ch], outline=(90, 82, 118), width=2)
-        bn = os.path.basename(fp)
-        draw.text((x + 6, y + ch + 8), LABELS.get(bn, bn), font=fl, fill=(195, 232, 250))
-
-    out = os.path.join(KF_DIR, "audit_contact_sheet.png")
-    sheet.save(out, quality=94)
-    print("Saved audit contact sheet:", out)
+    # 2) Complete 4x3 Overview Sheet (All 12 Frames across 5 Locations!)
+    all_items = [(fp, LABELS.get(os.path.basename(fp), os.path.basename(fp))) for fp in files]
+    _build_grid(
+        all_items, cols=4, rows=3, cw=360, ch=640,
+        title="BLENDER 4.2 EEVEE NEXT (v3) — 5-LOCATION COMPLETE VISUAL AUDIT SHEET (9:16)",
+        out_path=os.path.join(KF_DIR, "audit_contact_sheet.png"),
+    )
 
 
 if __name__ == "__main__":

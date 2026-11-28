@@ -1,11 +1,15 @@
 """
-style_engine.py (v2) — Blender 4.2 EEVEE Next Stylized Cel-Shaded NPR Engine
-Fixes ALL Global Audit Items:
-  - Vivid Painterly Sky Shader + 3D Stylized Cloud Layers (ZERO World Volume -> ZERO black sky!)
-  - ZERO cone/cylinder god-ray meshes -> True Compositor Mist Pass + subtle Fog Glow + Low Sun long shadows + Blue Shade!
-  - Clean broad hand-painted wood grain (ZERO moire stripes!) & sculpted displaced stone/paving/desert/asphalt surfaces!
-  - True Blender 4.2 Grease Pencil Line Art Modifier with strict 3-tier hierarchy (Characters boldest > Hero medium-bold > Context thin > Distant BG none/fade)!
-  - Strict 9:16 Safe Area 3D Text/Plaque builder (<= 75% frame width, >= 12% side margins)!
+style_engine.py (v3 Studio Overhaul) — Blender 4.2 EEVEE Next Stylized Cel-Shaded NPR Engine
+ALL Mandatory Shader, Color, Lighting & Outline Upgrades:
+  1. ZERO Solidify Inverted Hull on any 3D prop/animal — 100% Grease Pencil Line Art Modifier!
+  2. Crisp Thin GP Line Art Hierarchy: Hero Props 2–3 px (`thickness=3`, opacity 0.85),
+     Context/Midground 0.8–1 px (`thickness=1`, opacity 0.40), Distant BG / Micro Clutter / Particles / Text = ZERO Line Art!
+  3. Light Path (`Is Camera Ray`) World Sky Split: vivid Painterly Sky for camera rays while
+     non-camera lighting rays stay subtle (`Strength=0.20`), eliminating flat washed-out illumination!
+  4. Low-Angle Key Sun (18°–25° elevation) + crisp EEVEE Shadows + real Ambient Occlusion (`ShaderNodeAmbientOcclusion`)
+     contact shadows + deep cool blue/violet Cel-Shade shadow band (-35% value) for rich anime volume!
+  5. ZERO zebra Wave Texture on sandstone, ZERO speckled paving on asphalt, ZERO floating black dots
+     (`_sample_keyframe_curve` strictly hides pre-popup objects via `hide_render=True` before `start_f`!)
 """
 
 import math
@@ -34,8 +38,7 @@ def configure_render(scene, width=720, height=1280, fps=30, samples=10, start_fr
     scene.frame_end = int(end_frame)
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_mode = "RGBA"
-    scene.render.use_motion_blur = True
-    scene.render.motion_blur_shutter = 0.22
+    scene.render.use_motion_blur = False  # Keep crisp cel lines & exact frame-by-frame interaction readability!
 
     ee = scene.eevee
     ee.taa_render_samples = int(samples)
@@ -43,12 +46,11 @@ def configure_render(scene, width=720, height=1280, fps=30, samples=10, start_fr
     ee.use_soft_shadows = True
     ee.use_raytracing = False
     ee.use_gtao = True
-    ee.gtao_distance = 0.85
+    ee.gtao_distance = 0.90
 
-    # Clean bright Standard color management so cel colors & sky stay vivid
     scene.view_settings.view_transform = "Standard"
     scene.view_settings.look = "Medium High Contrast"
-    scene.view_settings.exposure = 0.08
+    scene.view_settings.exposure = 0.04
     scene.view_settings.gamma = 1.0
 
 
@@ -70,7 +72,7 @@ def link_to_collection(obj, col):
 
 
 # ============================================================================
-# 1. CLEAN CEL-SHADED + HAND-PAINTED TEXTURE SHADERS (MOIRE-FREE!)
+# 1. RICH CEL-SHADED + REAL CONTACT-SHADOW AO MATERIALS (ZERO ZEBRA/SPECKLE!)
 # ============================================================================
 
 def _hex_to_rgba(h, a=1.0):
@@ -87,8 +89,8 @@ def _shade_rgba(rgba, factor, blue_shift=0.0):
     r, g, b, a = rgba
     return (
         max(0.0, min(1.0, r * factor * (1.0 - blue_shift * 0.25))),
-        max(0.0, min(1.0, g * factor * (1.0 - blue_shift * 0.08))),
-        max(0.0, min(1.0, b * factor + blue_shift * 0.06)),
+        max(0.0, min(1.0, g * factor * (1.0 - blue_shift * 0.10))),
+        max(0.0, min(1.0, b * factor + blue_shift * 0.07)),
         a,
     )
 
@@ -102,18 +104,21 @@ def make_toon_material(
     name: str,
     base_hex: str,
     tex_type: str = "painted",
-    tex_scale: float = 3.0,
-    tex_contrast: float = 0.18,
-    shadow_factor: float = 0.44,
-    shadow_blue: float = 0.32,
-    highlight_boost: float = 0.18,
+    tex_scale: float = 2.6,
+    tex_contrast: float = 0.14,
+    shadow_factor: float = 0.30,
+    shadow_blue: float = 0.52,
+    highlight_boost: float = 0.22,
+    ao_strength: float = 0.34,
     roughness: float = 0.72,
     emit_strength: float = 0.0,
     alpha: float = 1.0,
 ):
     """
-    3D Stylized Cel-Shaded Material:
-    Broad hand-painted procedural texture (zero moire!) -> Diffuse BSDF -> Shader to RGB -> 3-step ColorRamp!
+    Rich Anime Cel-Shaded Material:
+      - Saturated painterly procedural surface (ZERO zebra wave, ZERO high-freq speckle!)
+      - Diffuse BSDF -> ShaderToRGB -> Deep Cool Blue-Violet 3-step Cel Ramp (-35% shadow value!)
+      - Real `ShaderNodeAmbientOcclusion` multiplied in for crisp grounded contact shadows & AO crevice grunge!
     """
     if name in bpy.data.materials:
         return bpy.data.materials[name]
@@ -124,11 +129,11 @@ def make_toon_material(
     nt.nodes.clear()
 
     base = _hex_to_rgba(base_hex, 1.0)
-    dark = _shade_rgba(base, max(0.24, 1.0 - tex_contrast * 1.25), blue_shift=0.10)
-    light = _tint_rgba(base, min(0.32, tex_contrast * 0.75))
+    dark = _shade_rgba(base, max(0.32, 1.0 - tex_contrast * 1.15), blue_shift=0.14)
+    light = _tint_rgba(base, min(0.28, tex_contrast * 0.70))
 
     out = nt.nodes.new("ShaderNodeOutputMaterial")
-    out.location = (820, 0)
+    out.location = (960, 0)
 
     if emit_strength > 0.0:
         em = nt.nodes.new("ShaderNodeEmission")
@@ -151,80 +156,86 @@ def make_toon_material(
     nt.links.new(tc.outputs["Object"], mp.inputs["Vector"])
 
     if tex_type == "wood":
-        # Broad warm illustrated wood grain — LOW frequency so ZERO moire striping!
         mp.inputs["Scale"].default_value = (0.35, 1.05, 0.35)
         n1 = nt.nodes.new("ShaderNodeTexNoise")
-        n1.inputs["Scale"].default_value = max(1.4, tex_scale * 0.55)
-        n1.inputs["Detail"].default_value = 3.5
-        n1.inputs["Roughness"].default_value = 0.55
-        n1.inputs["Distortion"].default_value = 1.25
+        n1.inputs["Scale"].default_value = max(1.4, tex_scale * 0.52)
+        n1.inputs["Detail"].default_value = 3.0
+        n1.inputs["Roughness"].default_value = 0.52
+        n1.inputs["Distortion"].default_value = 1.05
         nt.links.new(mp.outputs["Vector"], n1.inputs["Vector"])
         fac_out = n1.outputs["Fac"]
     elif tex_type == "sandstone":
-        # Coober Pedy horizontal carved dugout sandstone strata & pick-tool marks
-        mp.inputs["Scale"].default_value = (0.45, 0.45, 1.9)
-        w = nt.nodes.new("ShaderNodeTexWave")
-        w.wave_type = "BANDS"
-        w.bands_direction = "Z"
-        w.inputs["Scale"].default_value = 1.8
-        w.inputs["Distortion"].default_value = 3.8
-        w.inputs["Detail"].default_value = 3.5
-        nt.links.new(mp.outputs["Vector"], w.inputs["Vector"])
-        fac_out = w.outputs["Fac"]
-    elif tex_type in ("brick", "paving"):
+        # Smooth painterly terracotta sandstone rock (NO WaveTexture zebra stripes!)
+        mp.inputs["Scale"].default_value = (0.55, 0.55, 0.85)
+        n1 = nt.nodes.new("ShaderNodeTexNoise")
+        n1.inputs["Scale"].default_value = max(1.3, tex_scale * 0.55)
+        n1.inputs["Detail"].default_value = 4.0
+        n1.inputs["Roughness"].default_value = 0.55
+        n1.inputs["Distortion"].default_value = 0.45
+        nt.links.new(mp.outputs["Vector"], n1.inputs["Vector"])
+        v1 = nt.nodes.new("ShaderNodeTexVoronoi")
+        v1.feature = "SMOOTH_F1"
+        v1.inputs["Scale"].default_value = max(1.0, tex_scale * 0.42)
+        nt.links.new(mp.outputs["Vector"], v1.inputs["Vector"])
+        m1 = nt.nodes.new("ShaderNodeMath")
+        m1.operation = "MULTIPLY_ADD"
+        m1.inputs[1].default_value = 0.35
+        nt.links.new(v1.outputs["Distance"], m1.inputs[0])
+        nt.links.new(n1.outputs["Fac"], m1.inputs[2])
+        fac_out = m1.outputs["Value"]
+    elif tex_type == "brick":
         tex = nt.nodes.new("ShaderNodeTexBrick")
         tex.inputs["Scale"].default_value = tex_scale
-        tex.inputs["Mortar Size"].default_value = 0.025 if tex_type == "brick" else 0.032
+        tex.inputs["Mortar Size"].default_value = 0.022
         tex.inputs["Color1"].default_value = base
-        tex.inputs["Color2"].default_value = _shade_rgba(base, 0.86)
-        tex.inputs["Mortar"].default_value = _shade_rgba(base, 0.45, blue_shift=0.20)
+        tex.inputs["Color2"].default_value = _shade_rgba(base, 0.88)
+        tex.inputs["Mortar"].default_value = _shade_rgba(base, 0.48, blue_shift=0.22)
         nt.links.new(mp.outputs["Vector"], tex.inputs["Vector"])
         fac_out = None
         tex_color_out = tex.outputs["Color"]
     elif tex_type == "reed":
-        # Broad organic thatched reed strokes
-        mp.inputs["Scale"].default_value = (1.6, 1.6, 0.45)
+        mp.inputs["Scale"].default_value = (1.4, 1.4, 0.45)
         tex = nt.nodes.new("ShaderNodeTexNoise")
-        tex.inputs["Scale"].default_value = 3.2
-        tex.inputs["Detail"].default_value = 5.0
-        tex.inputs["Roughness"].default_value = 0.65
+        tex.inputs["Scale"].default_value = 2.8
+        tex.inputs["Detail"].default_value = 4.5
+        tex.inputs["Roughness"].default_value = 0.60
         nt.links.new(mp.outputs["Vector"], tex.inputs["Vector"])
         fac_out = tex.outputs["Fac"]
     elif tex_type == "stone":
-        # Painterly flagstone / cliff rock blending broad noise + soft voronoi facets
         v = nt.nodes.new("ShaderNodeTexVoronoi")
         v.feature = "SMOOTH_F1"
-        v.inputs["Scale"].default_value = max(1.2, tex_scale * 0.6)
+        v.inputs["Scale"].default_value = max(1.0, tex_scale * 0.50)
         nt.links.new(mp.outputs["Vector"], v.inputs["Vector"])
         n = nt.nodes.new("ShaderNodeTexNoise")
-        n.inputs["Scale"].default_value = max(1.5, tex_scale * 0.75)
-        n.inputs["Detail"].default_value = 4.5
+        n.inputs["Scale"].default_value = max(1.3, tex_scale * 0.65)
+        n.inputs["Detail"].default_value = 4.0
         nt.links.new(mp.outputs["Vector"], n.inputs["Vector"])
         m = nt.nodes.new("ShaderNodeMath")
         m.operation = "MULTIPLY_ADD"
-        m.inputs[1].default_value = 0.55
+        m.inputs[1].default_value = 0.42
         nt.links.new(v.outputs["Distance"], m.inputs[0])
         nt.links.new(n.outputs["Fac"], m.inputs[2])
         fac_out = m.outputs["Value"]
     elif tex_type == "water":
         tex = nt.nodes.new("ShaderNodeTexNoise")
-        tex.inputs["Scale"].default_value = max(2.2, tex_scale * 0.8)
-        tex.inputs["Detail"].default_value = 4.0
-        tex.inputs["Distortion"].default_value = 1.4
+        tex.inputs["Scale"].default_value = max(2.2, tex_scale * 0.75)
+        tex.inputs["Detail"].default_value = 3.8
+        tex.inputs["Distortion"].default_value = 1.35
         nt.links.new(mp.outputs["Vector"], tex.inputs["Vector"])
         fac_out = tex.outputs["Fac"]
     else:
+        # Clean saturated painted/metal/fabric/foliage/asphalt (ZERO noisy speckle!)
         tex = nt.nodes.new("ShaderNodeTexNoise")
-        tex.inputs["Scale"].default_value = max(1.6, tex_scale * 0.65)
-        tex.inputs["Detail"].default_value = 4.5
-        tex.inputs["Roughness"].default_value = 0.58
-        tex.inputs["Distortion"].default_value = 0.40 if tex_type in ("painted", "foliage") else 0.15
+        tex.inputs["Scale"].default_value = max(1.4, tex_scale * 0.55)
+        tex.inputs["Detail"].default_value = 3.5
+        tex.inputs["Roughness"].default_value = 0.52
+        tex.inputs["Distortion"].default_value = 0.30 if tex_type in ("painted", "foliage") else 0.12
         nt.links.new(mp.outputs["Vector"], tex.inputs["Vector"])
         fac_out = tex.outputs["Fac"]
 
-    if tex_type not in ("brick", "paving"):
+    if tex_type != "brick":
         tex_ramp = nt.nodes.new("ShaderNodeValToRGB")
-        tex_ramp.color_ramp.elements[0].position = 0.24
+        tex_ramp.color_ramp.elements[0].position = 0.22
         tex_ramp.color_ramp.elements[0].color = dark
         tex_ramp.color_ramp.elements[1].position = 0.78
         tex_ramp.color_ramp.elements[1].color = light
@@ -238,35 +249,55 @@ def make_toon_material(
     s2rgb = nt.nodes.new("ShaderNodeShaderToRGB")
     nt.links.new(diff.outputs["BSDF"], s2rgb.inputs["Shader"])
 
-    # Clean 3-band Cel-Shading Ramp (Cool Blue Shadow -> Crisp Midtone -> Warm Lit Highlight)
+    # Deep Cool Blue-Violet 3-Step Anime Cel Ramp (-35% shadow value, crisp cel step!)
     toon_ramp = nt.nodes.new("ShaderNodeValToRGB")
     toon_ramp.color_ramp.interpolation = "LINEAR"
     el0 = toon_ramp.color_ramp.elements[0]
-    el0.position = 0.18
+    el0.position = 0.28
+    # Deep cool indigo/violet shadow tint so silhouettes & ground contact POP with depth!
+    sf = max(0.18, min(0.55, shadow_factor))
     el0.color = (
-        shadow_factor * (1.0 - shadow_blue * 0.35),
-        shadow_factor * (1.0 - shadow_blue * 0.10),
-        min(1.0, shadow_factor + shadow_blue * 0.25),
+        sf * (1.0 - shadow_blue * 0.38),
+        sf * (1.0 - shadow_blue * 0.22),
+        min(0.85, sf * 1.15 + shadow_blue * 0.16),
         1.0,
     )
     el1 = toon_ramp.color_ramp.elements[1]
-    el1.position = 0.36
+    el1.position = 0.38
     el1.color = (0.98, 0.98, 0.98, 1.0)
-    el2 = toon_ramp.color_ramp.elements.new(0.75)
+    el2 = toon_ramp.color_ramp.elements.new(0.76)
     el2.color = (1.0 + highlight_boost, 1.0 + highlight_boost * 0.94, 1.0 + highlight_boost * 0.80, 1.0)
     nt.links.new(s2rgb.outputs["Color"], toon_ramp.inputs["Fac"])
 
-    mix_mul = nt.nodes.new("ShaderNodeMix")
-    mix_mul.data_type = "RGBA"
-    mix_mul.blend_type = "MULTIPLY"
-    mix_mul.inputs["Factor"].default_value = 1.0
-    nt.links.new(tex_color_out, mix_mul.inputs[6])
-    nt.links.new(toon_ramp.outputs["Color"], mix_mul.inputs[7])
+    # Real Ambient Occlusion Contact Shadow & Subtle Crevice Grunge!
+    ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
+    ao.samples = 8
+    ao.inputs["Distance"].default_value = 0.90
+    ao_ramp = nt.nodes.new("ShaderNodeValToRGB")
+    ao_ramp.color_ramp.elements[0].position = 0.18
+    ao_ramp.color_ramp.elements[0].color = (0.24, 0.22, 0.38, 1.0)  # Cool indigo contact shadow
+    ao_ramp.color_ramp.elements[1].position = 0.92
+    ao_ramp.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
+    nt.links.new(ao.outputs["AO"], ao_ramp.inputs["Fac"])
+
+    mix_cel = nt.nodes.new("ShaderNodeMix")
+    mix_cel.data_type = "RGBA"
+    mix_cel.blend_type = "MULTIPLY"
+    mix_cel.inputs["Factor"].default_value = 1.0
+    nt.links.new(tex_color_out, mix_cel.inputs[6])
+    nt.links.new(toon_ramp.outputs["Color"], mix_cel.inputs[7])
+
+    mix_ao = nt.nodes.new("ShaderNodeMix")
+    mix_ao.data_type = "RGBA"
+    mix_ao.blend_type = "MULTIPLY"
+    mix_ao.inputs["Factor"].default_value = ao_strength
+    nt.links.new(mix_cel.outputs[2], mix_ao.inputs[6])
+    nt.links.new(ao_ramp.outputs["Color"], mix_ao.inputs[7])
 
     if alpha < 0.99:
         em_out = nt.nodes.new("ShaderNodeEmission")
         em_out.inputs["Strength"].default_value = 1.0
-        nt.links.new(mix_mul.outputs[2], em_out.inputs["Color"])
+        nt.links.new(mix_ao.outputs[2], em_out.inputs["Color"])
         tr = nt.nodes.new("ShaderNodeBsdfTransparent")
         mix_a = nt.nodes.new("ShaderNodeMixShader")
         mix_a.inputs["Fac"].default_value = alpha
@@ -275,22 +306,22 @@ def make_toon_material(
         nt.links.new(mix_a.outputs[0], out.inputs["Surface"])
         mat.surface_render_method = "BLENDED"
     else:
-        nt.links.new(mix_mul.outputs[2], out.inputs["Surface"])
+        nt.links.new(mix_ao.outputs[2], out.inputs["Surface"])
 
     return mat
 
 
 # ============================================================================
-# 2. GREASE PENCIL LINE ART MODIFIER (3-TIER HIERARCHY, ZERO FLICKER!)
+# 2. CRISP THIN GREASE PENCIL LINE ART MODIFIER (ZERO SOLIDIFY HULLS!)
 # ============================================================================
 
-def setup_grease_pencil_line_art(scene, col_hero, col_ctx, hero_thickness=12, ctx_thickness=6):
+def setup_grease_pencil_line_art(scene, col_hero, col_ctx, hero_thickness=3, ctx_thickness=1):
     """
-    Create Blender 4.2 Grease Pencil Line Art Modifier hierarchy:
-      - Characters (2.5D Python): Boldest variable-width ink outlines (already baked into sprites!)
-      - Layer 1 (Hero Props): Medium-bold crisp contour & crease ink lines (thickness=12, opacity=0.90)
-      - Layer 2 (Context Props): Thin soft contour lines (thickness=6, opacity=0.58)
-      - Layer 3 (Micro Clutter & Distant BG): ZERO Line Art -> zero black blobs or flicker!
+    Studio Thin Grease Pencil Line Art Hierarchy:
+      - Characters & 2.5D NPCs: Boldest variable-width Python ink outlines (never blurred!)
+      - Layer 1 (Hero Props): Crisp thin `1.5–2.5 px` (`thickness=3`, opacity=0.84)
+      - Layer 2 (Context / Midground): Subtle fine `0.5–1.0 px` (`thickness=1`, opacity=0.40)
+      - Distant BG (`col_env`), Micro Clutter (`col_clut`), Particles & Text (`col_fx`): ZERO Line Art!
     """
     gp_data = bpy.data.grease_pencils.new("SceneLineArt")
     gp_data.stroke_thickness_space = "SCREENSPACE"
@@ -299,89 +330,59 @@ def setup_grease_pencil_line_art(scene, col_hero, col_ctx, hero_thickness=12, ct
 
     layer_hero = gp_data.layers.new("HeroInk", set_active=True)
     layer_hero.frames.new(scene.frame_start)
-    layer_hero.opacity = 0.92
+    layer_hero.opacity = 0.84
 
     layer_ctx = gp_data.layers.new("ContextInk", set_active=False)
     layer_ctx.frames.new(scene.frame_start)
-    layer_ctx.opacity = 0.56
+    layer_ctx.opacity = 0.40
 
     mat_hero = bpy.data.materials.new("GP_Ink_Hero")
     bpy.data.materials.create_gpencil_data(mat_hero)
-    mat_hero.grease_pencil.color = (0.04, 0.025, 0.055, 1.0)
+    mat_hero.grease_pencil.color = (0.06, 0.04, 0.09, 1.0)
     gp_data.materials.append(mat_hero)
 
     mat_ctx = bpy.data.materials.new("GP_Ink_Context")
     bpy.data.materials.create_gpencil_data(mat_ctx)
-    mat_ctx.grease_pencil.color = (0.09, 0.07, 0.12, 1.0)
+    mat_ctx.grease_pencil.color = (0.14, 0.11, 0.20, 1.0)
     gp_data.materials.append(mat_ctx)
 
-    # Modifier 1: Hero Props — bold structural creases & contours
+    # Modifier 1: Hero Props — thin crisp 1.5–2.5px contour & major creases
     m1 = gp_obj.grease_pencil_modifiers.new("LineArt_Hero", "GP_LINEART")
     m1.source_type = "COLLECTION"
     m1.source_collection = col_hero
     m1.target_layer = layer_hero.info
     m1.target_material = mat_hero
     m1.thickness = int(hero_thickness)
-    m1.opacity = 0.92
+    m1.opacity = 0.84
     m1.use_contour = True
     m1.use_crease = True
-    m1.crease_threshold = math.radians(122.0)
+    m1.crease_threshold = math.radians(126.0)
     m1.use_intersection = False
     m1.use_clip_plane_boundaries = False
-    m1.overscan = 0.08
+    m1.overscan = 0.05
     m1.chaining_image_threshold = 0.008
 
-    # Modifier 2: Context Props — thinner softer outlines
+    # Modifier 2: Midground/Context — ultra-thin 0.5–1.0px contour only (fades cleanly, zero clutter!)
     m2 = gp_obj.grease_pencil_modifiers.new("LineArt_Context", "GP_LINEART")
     m2.source_type = "COLLECTION"
     m2.source_collection = col_ctx
     m2.target_layer = layer_ctx.info
     m2.target_material = mat_ctx
     m2.thickness = int(ctx_thickness)
-    m2.opacity = 0.58
+    m2.opacity = 0.40
     m2.use_contour = True
-    m2.use_crease = True
-    m2.crease_threshold = math.radians(136.0)
+    m2.use_crease = False  # Contour-only on background buildings keeps them super clean & un-cluttered!
     m2.use_intersection = False
     m2.use_clip_plane_boundaries = False
-    m2.overscan = 0.05
+    m2.overscan = 0.04
     m2.chaining_image_threshold = 0.012
 
     return gp_obj
 
 
 def add_ink_outline(obj, tier: str = "hero", custom_thickness: float = None):
-    """
-    Lightweight optional silhouette reinforcement ONLY on key Hero props when desired;
-    primary ink outlines are handled cleanly by Grease Pencil Line Art Modifier!
-    """
-    if obj.type != "MESH" or tier != "hero_bold":
-        return
-    omat_name = "InkHull_HeroBold"
-    if omat_name in bpy.data.materials:
-        omat = bpy.data.materials[omat_name]
-    else:
-        omat = bpy.data.materials.new(omat_name)
-        omat.use_nodes = True
-        omat.use_backface_culling = True
-        omat.use_backface_culling_shadow = True
-        nt = omat.node_tree
-        nt.nodes.clear()
-        out = nt.nodes.new("ShaderNodeOutputMaterial")
-        em = nt.nodes.new("ShaderNodeEmission")
-        em.inputs["Color"].default_value = _hex_to_rgba("#1A1320")
-        nt.links.new(em.outputs[0], out.inputs[0])
-    if len(obj.data.materials) == 0:
-        return
-    if omat.name not in [m.name for m in obj.data.materials if m]:
-        obj.data.materials.append(omat)
-    mat_idx = [m.name for m in obj.data.materials].index(omat.name)
-    mod = obj.modifiers.new("InkOutline", "SOLIDIFY")
-    mod.thickness = abs(custom_thickness if custom_thickness else 0.018)
-    mod.offset = 1.0
-    mod.use_flip_normals = True
-    mod.use_rim = False
-    mod.material_offset = mat_idx
+    """STRICTLY NO-OP: Solidify Inverted Hull is FORBIDDEN on 3D props/animals. GP Line Art handles all outlines!"""
+    return
 
 
 def add_chunky_bevel(obj, width=0.04, segments=2):
@@ -395,7 +396,7 @@ def add_chunky_bevel(obj, width=0.04, segments=2):
 
 
 # ============================================================================
-# 3. PAINTERLY SKY + 3D CLOUDS + LOW SUN + BLUE SHADE + COMPOSITOR MIST PASS!
+# 3. LIGHT-PATH PAINTERLY SKY + LOW SUN (18°-25°) + COMPOSITOR MIST PASS!
 # ============================================================================
 
 def setup_painterly_world(
@@ -405,20 +406,24 @@ def setup_painterly_world(
     horizon_hex="#F4C78D",
     cloud_hex="#FFF5E6",
     sun_hex="#FFE2B0",
-    sun_energy=4.4,
-    sun_rot_deg=(68, 12, -38),
-    fill_hex="#6D96D4",
-    fill_energy=1.25,
-    mist_start=14.0,
-    mist_depth=65.0,
-    mist_strength=0.42,
+    sun_energy=4.6,
+    sun_rot_deg=(68, 12, -38),   # 65°..72° X-rot = 18°..25° low sun elevation above horizon!
+    fill_hex="#6488C8",
+    fill_energy=0.34,            # Controlled soft sky bounce — NEVER flattens key shadows!
+    ambient_hex=None,
+    ambient_strength=0.20,       # Non-camera lighting ray strength (via Light Path Is Camera Ray!)
+    mist_start=18.0,
+    mist_depth=72.0,
+    mist_strength=0.26,
     mist_hex="#B8CDE0",
     add_3d_clouds=True,
     cloud_col=None,
 ):
     """
-    Build bright vivid Painterly Sky (ZERO World Volume -> NEVER black!) +
-    stylized 3D puffy cloud deck + Low Sun + Blue Shade fill + Compositor Mist Pass & subtle Fog Glow!
+    Studio Light-Path World Setup:
+      - Camera Rays (`Is Camera Ray = 1`): bright vivid Painterly Sky gradient + clouds!
+      - Scene Lighting Rays (`Is Camera Ray = 0`): subtle tinted ambient (`0.20`) so shadows stay deep & dramatic!
+      - Low-Angle Key Sun (18°–25° elevation) casting crisp directional shadows + gentle cool fill!
     """
     world = bpy.data.worlds.new("PainterlySkyWorld")
     scene.world = world
@@ -427,15 +432,25 @@ def setup_painterly_world(
     nt.nodes.clear()
 
     out = nt.nodes.new("ShaderNodeOutputWorld")
-    bg = nt.nodes.new("ShaderNodeBackground")
-    bg.inputs["Strength"].default_value = 1.15
+    bg_cam = nt.nodes.new("ShaderNodeBackground")
+    bg_cam.inputs["Strength"].default_value = 1.15
 
-    # Use Generated ray vector Z (-1..+1): horizon at Z=0, zenith at Z=+1!
+    bg_amb = nt.nodes.new("ShaderNodeBackground")
+    bg_amb.inputs["Color"].default_value = _hex_to_rgba(ambient_hex if ambient_hex else fill_hex)
+    bg_amb.inputs["Strength"].default_value = ambient_strength
+
+    lp = nt.nodes.new("ShaderNodeLightPath")
+    mix_lp = nt.nodes.new("ShaderNodeMixShader")
+    nt.links.new(lp.outputs["Is Camera Ray"], mix_lp.inputs["Fac"])
+    nt.links.new(bg_amb.outputs["Background"], mix_lp.inputs[1])
+    nt.links.new(bg_cam.outputs["Background"], mix_lp.inputs[2])
+    nt.links.new(mix_lp.outputs[0], out.inputs["Surface"])
+
+    # Painterly Sky gradient for Camera Rays
     tc = nt.nodes.new("ShaderNodeTexCoord")
     sep = nt.nodes.new("ShaderNodeSeparateXYZ")
     nt.links.new(tc.outputs["Generated"], sep.inputs["Vector"])
 
-    # Remap Z from [-0.08 .. 0.65] -> [0.0 .. 1.0] so horizon color fills lower sky brightly!
     z_map = nt.nodes.new("ShaderNodeMapRange")
     z_map.clamp = True
     z_map.inputs["From Min"].default_value = -0.05
@@ -453,7 +468,6 @@ def setup_painterly_world(
     e_mid.color = _hex_to_rgba(mid_hex)
     nt.links.new(z_map.outputs["Result"], sky_ramp.inputs["Fac"])
 
-    # Soft stylized painted sky clouds in world shader
     c_map = nt.nodes.new("ShaderNodeMapping")
     c_map.inputs["Scale"].default_value = (1.8, 1.8, 6.0)
     nt.links.new(tc.outputs["Generated"], c_map.inputs["Vector"])
@@ -464,7 +478,7 @@ def setup_painterly_world(
     nt.links.new(c_map.outputs["Vector"], noise.inputs["Vector"])
 
     c_ramp = nt.nodes.new("ShaderNodeValToRGB")
-    c_ramp.color_ramp.elements[0].position = 0.54
+    c_ramp.color_ramp.elements[0].position = 0.55
     c_ramp.color_ramp.elements[0].color = (0, 0, 0, 1)
     c_ramp.color_ramp.elements[1].position = 0.72
     c_ramp.color_ramp.elements[1].color = (0.72, 0.72, 0.72, 1)
@@ -486,38 +500,35 @@ def setup_painterly_world(
     mix_sky.inputs[7].default_value = _hex_to_rgba(cloud_hex)
     nt.links.new(mul_c.outputs["Value"], mix_sky.inputs["Factor"])
     nt.links.new(sky_ramp.outputs["Color"], mix_sky.inputs[6])
+    nt.links.new(mix_sky.outputs[2], bg_cam.inputs["Color"])
 
-    nt.links.new(mix_sky.outputs[2], bg.inputs["Color"])
-    nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
-    # IMPORTANT: NEVER connect VolumeScatter to World Output (avoids EEVEE Next black sky!)
-
-    # Low Sun (dramatic long shadows!)
+    # Low-Angle Dramatic Key Sun (18°–25° elevation -> crisp long cast shadows!)
     sun_data = bpy.data.lights.new(name="LowSun", type="SUN")
     sun_data.energy = sun_energy
     sun_data.color = _hex_to_rgba(sun_hex)[:3]
-    sun_data.angle = math.radians(1.6)
+    sun_data.angle = math.radians(1.1)
     sun_obj = bpy.data.objects.new(name="LowSun", object_data=sun_data)
     scene.collection.objects.link(sun_obj)
     sun_obj.rotation_euler = tuple(math.radians(a) for a in sun_rot_deg)
 
-    # Blue Shade opposite sky fill
+    # Subtle Cool Sky Rim/Fill (low energy so shadows stay deep & sculpted!)
     fill_data = bpy.data.lights.new(name="BlueShadeFill", type="SUN")
     fill_data.energy = fill_energy
     fill_data.color = _hex_to_rgba(fill_hex)[:3]
     fill_data.use_shadow = False
     fill_obj = bpy.data.objects.new(name="BlueShadeFill", object_data=fill_data)
     scene.collection.objects.link(fill_obj)
-    fill_obj.rotation_euler = (math.radians(46), math.radians(-16), math.radians(sun_rot_deg[2] + 165))
+    fill_obj.rotation_euler = (math.radians(48), math.radians(-16), math.radians(sun_rot_deg[2] + 160))
 
-    # Stylized 3D Puffy Painterly Clouds floating high in sky (gives awesome parallax & depth!)
+    # Stylized 3D Puffy Painterly Clouds (in col_env -> ZERO Line Art!)
     if add_3d_clouds:
         c_target = cloud_col if cloud_col is not None else scene.collection
         mat_cl = make_toon_material(f"StylizedCloud_{cloud_hex}", cloud_hex, emit_strength=0.92)
         rng = random.Random(hash(cloud_hex) & 0xFFFF)
         for ci in range(7):
             ang = math.radians(-55 + ci * 22 + rng.uniform(-6, 6))
-            dist = rng.uniform(52.0, 74.0)
-            cz = rng.uniform(18.0, 30.0)
+            dist = rng.uniform(54.0, 76.0)
+            cz = rng.uniform(19.0, 31.0)
             cx, cy = math.sin(ang) * dist, math.cos(ang) * dist
             grp = bpy.data.objects.new(f"PainterlyCloud_{ci}", None)
             grp.location = (cx, cy, cz)
@@ -543,7 +554,7 @@ def setup_painterly_world(
                 c_target.objects.link(o)
                 o.parent = grp
 
-    # True Compositor Mist Pass + subtle Fog Glow (replaces ugly cone meshes cleanly!)
+    # Compositor Mist Pass + subtle cinematic Fog Glow
     scene.view_layers[0].use_pass_mist = True
     world.mist_settings.start = mist_start
     world.mist_settings.depth = mist_depth
@@ -555,28 +566,23 @@ def setup_painterly_world(
     rl = cnt.nodes.new("CompositorNodeRLayers")
     comp_out = cnt.nodes.new("CompositorNodeComposite")
 
-    # Scale Mist Pass by mist_strength and clamp <= 0.65 so sky & silhouettes stay crisp!
     mist_mul = cnt.nodes.new("CompositorNodeMath")
     mist_mul.operation = "MULTIPLY"
     mist_mul.inputs[1].default_value = mist_strength
     mist_mul.use_clamp = True
     cnt.links.new(rl.outputs["Mist"], mist_mul.inputs[0])
 
-    # Mask mist ONLY on geometry (Alpha > 0) so Painterly Sky background is NEVER washed out!
-    # In Blender World sky has Mist=1.0, so multiply mist by (1 - is_sky) via Depth or keep mist subtle
-    # Better: use Mist capped cleanly (mist_strength 0.22..0.38 blends distant mountains seamlessly into horizon color!)
     mix_mist = cnt.nodes.new("CompositorNodeMixRGB")
     mix_mist.blend_type = "MIX"
     mix_mist.inputs[2].default_value = _hex_to_rgba(mist_hex)
     cnt.links.new(mist_mul.outputs["Value"], mix_mist.inputs["Fac"])
     cnt.links.new(rl.outputs["Image"], mix_mist.inputs[1])
 
-    # Gentle cinematic Fog Glow for sunlit highlights, neon Date Line, tungsten bulbs & opals!
     glare = cnt.nodes.new("CompositorNodeGlare")
     glare.glare_type = "FOG_GLOW"
     glare.quality = "MEDIUM"
-    glare.threshold = 1.25
-    glare.mix = -0.82
+    glare.threshold = 1.35
+    glare.mix = -0.84
     glare.size = 6
     cnt.links.new(mix_mist.outputs["Image"], glare.inputs["Image"])
     cnt.links.new(glare.outputs["Image"], comp_out.inputs["Image"])
@@ -585,7 +591,7 @@ def setup_painterly_world(
 
 
 # ============================================================================
-# 4. GEOMETRY HELPERS, RAYCAST GROUNDING, 9:16 SAFE PLAQUES & 10-30-60 SCATTER
+# 4. GEOMETRY HELPERS, RAYCAST GROUNDING, CRISP 9:16 PLAQUES & 10-30-60 SCATTER
 # ============================================================================
 
 def create_mesh_box(name, size, loc=(0, 0, 0), rot=(0, 0, 0), mat=None, col=None, bevel=0.03, outline_tier="context", pivot_bottom=True):
@@ -606,8 +612,6 @@ def create_mesh_box(name, size, loc=(0, 0, 0), rot=(0, 0, 0), mat=None, col=None
         obj.data.materials.append(mat)
     if bevel > 0:
         add_chunky_bevel(obj, width=min(bevel, min(sx, sy, sz) * 0.22), segments=2)
-    if outline_tier == "hero_bold":
-        add_ink_outline(obj, tier="hero_bold")
     return obj
 
 
@@ -673,7 +677,8 @@ def create_displaced_terrain(name, size_x, size_y, subdiv=44, height_fn=None, ma
 def make_safe_3d_plaque(name, text_str, loc, bg_hex, txt_hex, col, max_width_m=1.05, border_hex="#F4B41A", rot_z=0.0):
     """
     9:16 Safe-Area Guaranteed 3D Sign / Plaque:
-    Automatically sizes text & beveled plaque so width <= max_width_m (<= 75% frame width, >=12% side margins!).
+    Automatically links the FONT curve object into `05_FX_Living` (excluded from GP Line Art!)
+    so letters ALWAYS render razor-sharp without thick black outline blobs!
     """
     parent = bpy.data.objects.new(f"Plaque_{name}", None)
     parent.location = loc
@@ -686,9 +691,9 @@ def make_safe_3d_plaque(name, text_str, loc, bg_hex, txt_hex, col, max_width_m=1
     board_w = min(max_width_m, max(0.75, longest * font_size * 0.62 + 0.24))
     board_h = len(lines) * font_size * 1.38 + 0.26
 
-    mat_bg = make_toon_material(f"PlaqueBg_{bg_hex}", bg_hex, tex_type="painted", tex_scale=2.5, shadow_factor=0.62)
-    mat_bd = make_toon_material(f"PlaqueBd_{border_hex}", border_hex, tex_type="metal", tex_scale=3.0)
-    mat_txt = make_toon_material(f"PlaqueTxt_{txt_hex}", txt_hex, emit_strength=1.55)
+    mat_bg = make_toon_material(f"PlaqueBg_{bg_hex}", bg_hex, tex_type="painted", tex_scale=2.2, shadow_factor=0.55)
+    mat_bd = make_toon_material(f"PlaqueBd_{border_hex}", border_hex, tex_type="metal", tex_scale=2.4)
+    mat_txt = make_toon_material(f"PlaqueTxt_{txt_hex}", txt_hex, emit_strength=1.45)
 
     frame = create_mesh_box(f"{name}_frame", (board_w + 0.08, 0.09, board_h + 0.08), loc=(0, 0.015, 0), mat=mat_bd, col=col, bevel=0.03, pivot_bottom=False)
     board = create_mesh_box(f"{name}_board", (board_w, 0.09, board_h), loc=(0, 0, 0), mat=mat_bg, col=col, bevel=0.025, pivot_bottom=False)
@@ -699,13 +704,15 @@ def make_safe_3d_plaque(name, text_str, loc, bg_hex, txt_hex, col, max_width_m=1
     fc.align_x = "CENTER"
     fc.align_y = "CENTER"
     fc.space_line = 1.15
-    fc.extrude = 0.016
+    fc.extrude = 0.014
     fc.size = font_size
     tobj = bpy.data.objects.new(f"{name}_text", fc)
-    tobj.location = (0, -0.058, 0)
+    tobj.location = (0, -0.056, 0)
     tobj.rotation_euler = (math.radians(90), 0, 0)
     tobj.data.materials.append(mat_txt)
-    col.objects.link(tobj)
+    # Link text into 05_FX_Living so GP Line Art NEVER turns letters into dark blobs!
+    fx_col = bpy.data.collections.get("05_FX_Living") or col
+    fx_col.objects.link(tobj)
     tobj.parent = parent
     return parent
 
@@ -766,12 +773,38 @@ def scatter_micro_clutter(
 
 
 # ============================================================================
-# 5. DYNAMIC REVEAL ANIMATORS (NON-LINEAR EASE-OUT + OVERSHOOT + HARD LOCK!)
+# 5. DYNAMIC REVEAL ANIMATORS (WITH STRICT PRE-POPUP HIDE -> ZERO FLOATING DOTS!)
 # ============================================================================
+
+def set_visibility_window(obj, show_frame: int, hide_frame: int = None):
+    """Hide object AND all its descendants from render/LineArt before show_frame (and after hide_frame)."""
+    targets = [obj] + list(obj.children_recursive)
+    for t in targets:
+        if show_frame > 0:
+            t.hide_render = True; t.hide_viewport = True
+            t.keyframe_insert("hide_render", frame=0)
+            t.keyframe_insert("hide_viewport", frame=0)
+            t.keyframe_insert("hide_render", frame=max(0, show_frame - 1))
+            t.keyframe_insert("hide_viewport", frame=max(0, show_frame - 1))
+        t.hide_render = False; t.hide_viewport = False
+        t.keyframe_insert("hide_render", frame=show_frame)
+        t.keyframe_insert("hide_viewport", frame=show_frame)
+        if hide_frame is not None:
+            t.hide_render = True; t.hide_viewport = True
+            t.keyframe_insert("hide_render", frame=hide_frame)
+            t.keyframe_insert("hide_viewport", frame=hide_frame)
+        if t.animation_data and t.animation_data.action:
+            for fc in t.animation_data.action.fcurves:
+                if fc.data_path in ("hide_render", "hide_viewport"):
+                    for kp in fc.keyframe_points:
+                        kp.interpolation = "CONSTANT"
+
 
 def _sample_keyframe_curve(obj, start_f, dur_f, eval_fn, steps=10):
     start_f = int(round(start_f))
     dur_f = max(4, int(round(dur_f)))
+    # CRITICAL FIX: Strictly hide object & children BEFORE start_f so GP Line Art NEVER renders floating dots!
+    set_visibility_window(obj, show_frame=start_f)
     eval_fn(obj, 0.0)
     obj.keyframe_insert("location", frame=max(0, start_f - 1))
     obj.keyframe_insert("scale", frame=max(0, start_f - 1))
@@ -799,75 +832,81 @@ def animate_popup(obj, start_f: int, dur_f: int = 16, drop_z: float = 1.4):
         elif u >= 0.999:
             o.location, o.scale, o.rotation_euler = fl, fs, fr
         else:
-            w = ease_out_back(u, s=1.4)
-            e = ease_out_expo(u)
-            o.location = (fl.x, fl.y, fl.z - drop_z * max(0.0, 1.0 - e))
-            o.scale = (fs.x * max(0.01, min(1.06, e * 1.02)), fs.y * max(0.01, min(1.06, e * 1.02)), fs.z * max(0.01, w))
+            w = ease_out_back(u, s=1.45)
+            z_w = ease_out_expo(u)
+            o.location = (fl.x, fl.y, fl.z - drop_z * (1.0 - z_w))
+            s_c = max(0.01, w)
+            o.scale = (fs.x * s_c, fs.y * s_c, fs.z * s_c)
             o.rotation_euler = fr
     _sample_keyframe_curve(obj, start_f, dur_f, _fn, steps=10)
 
 
-def animate_assembly(parts, start_f: int, dur_f: int = 20, stagger_f: int = 2):
-    dirs = [(0, 0, 2.8), (2.0, 0, 1.5), (-2.0, 0, 1.5), (0, 1.8, 1.8), (0, -1.8, 1.8)]
+def animate_assembly(parts, start_f: int, dur_f: int = 20, stagger_f: int = 2, scatter_radius: float = 2.6, seed: int = 77):
+    rng = random.Random(seed)
     for idx, obj in enumerate(parts):
         fl, fs, fr = obj.location.copy(), obj.scale.copy(), obj.rotation_euler.copy()
-        off = dirs[idx % len(dirs)]
-        sf = start_f + idx * stagger_f
-        def _make(fl_, fs_, fr_, d_):
+        ang = rng.uniform(0, math.tau)
+        off = Vector((math.cos(ang) * scatter_radius, math.sin(ang) * scatter_radius, rng.uniform(0.6, 2.2)))
+        rot_off = Vector((rng.uniform(-0.8, 0.8), rng.uniform(-0.8, 0.8), rng.uniform(-1.0, 1.0)))
+        def _make_fn(fl_=fl, fs_=fs, fr_=fr, off_=off, ro_=rot_off):
             def _fn(o, u):
                 if u <= 0.001:
-                    o.location = (fl_.x + d_[0], fl_.y + d_[1], fl_.z + d_[2])
-                    o.scale = (0.01, 0.01, 0.01)
-                    o.rotation_euler = (fr_.x + 0.3, fr_.y - 0.3, fr_.z + 0.4)
+                    o.location = fl_ + off_
+                    o.scale = (fs_.x * 0.01, fs_.y * 0.01, fs_.z * 0.01)
+                    o.rotation_euler = (fr_.x + ro_.x, fr_.y + ro_.y, fr_.z + ro_.z)
                 elif u >= 0.999:
                     o.location, o.scale, o.rotation_euler = fl_, fs_, fr_
                 else:
                     w = ease_out_expo(u)
-                    sw = ease_out_back(u, s=1.2)
-                    o.location = (fl_.x + d_[0] * (1 - w), fl_.y + d_[1] * (1 - w), fl_.z + d_[2] * (1 - w))
-                    o.scale = (fs_.x * max(0.01, sw), fs_.y * max(0.01, sw), fs_.z * max(0.01, sw))
-                    o.rotation_euler = (fr_.x + 0.3 * (1 - w), fr_.y - 0.3 * (1 - w), fr_.z + 0.4 * (1 - w))
+                    sb = max(0.01, ease_out_back(u, s=1.15))
+                    o.location = fl_ + off_ * (1.0 - w)
+                    o.scale = (fs_.x * sb, fs_.y * sb, fs_.z * sb)
+                    o.rotation_euler = (fr_.x + ro_.x * (1.0 - w), fr_.y + ro_.y * (1.0 - w), fr_.z + ro_.z * (1.0 - w))
             return _fn
-        _sample_keyframe_curve(obj, sf, dur_f, _make(fl, fs, fr, off), steps=10)
+        _sample_keyframe_curve(obj, start_f + idx * stagger_f, dur_f, _make_fn(), steps=9)
 
 
-def animate_procedural_wave(objs, start_f: int, stagger_f: int = 3, dur_f: int = 14, drop_z: float = 0.9):
-    for idx, obj in enumerate(objs):
-        animate_popup(obj, start_f + idx * stagger_f, dur_f=dur_f, drop_z=drop_z)
+def animate_procedural_wave(objects, start_f: int, stagger_f: int = 3, dur_f: int = 14, drop_z: float = 1.2):
+    for i, obj in enumerate(objects):
+        animate_popup(obj, start_f=start_f + i * stagger_f, dur_f=dur_f, drop_z=drop_z)
 
 
-def animate_architectural_buildup(foundation_objs, wall_objs, roof_objs, facade_objs, start_f: int, total_dur_f: int = 32):
-    step = max(5, total_dur_f // 4)
-    for o in foundation_objs:
-        animate_popup(o, start_f, dur_f=step + 3, drop_z=0.5)
-    for o in wall_objs:
-        animate_popup(o, start_f + step, dur_f=step + 3, drop_z=0.8)
-    animate_assembly(roof_objs, start_f + step * 2, dur_f=step + 3, stagger_f=2)
-    animate_procedural_wave(facade_objs, start_f + step * 3, stagger_f=1, dur_f=max(6, step), drop_z=0.3)
+def animate_architectural_buildup(foundation, walls, roof, facade, start_f: int, total_dur_f: int = 28):
+    stage = max(6, total_dur_f // 4)
+    for o in foundation:
+        animate_popup(o, start_f=start_f, dur_f=stage, drop_z=0.9)
+    for o in walls:
+        animate_popup(o, start_f=start_f + int(stage * 0.7), dur_f=stage, drop_z=1.5)
+    for o in roof:
+        animate_popup(o, start_f=start_f + int(stage * 1.4), dur_f=stage, drop_z=-1.8)
+    for i, o in enumerate(facade):
+        animate_popup(o, start_f=start_f + int(stage * 2.0) + (i % 4), dur_f=max(6, stage - 2), drop_z=0.45)
 
 
 # ============================================================================
-# 6. CONTINUOUS 3D VIRTUAL CAMERA RIG
+# 6. CONTINUOUS DYNAMIC 3D CAMERA RIG
 # ============================================================================
 
-def build_animated_camera(scene, keyframes, start_frame: int, end_frame: int):
-    cam_data = bpy.data.cameras.new(name="MainCamera")
-    cam_data.lens = keyframes[0][3]
+def build_animated_camera(scene, keyframes, start_f: int, end_f: int, name="HeroCamera"):
+    cam_data = bpy.data.cameras.new(name=name)
     cam_data.clip_start = 0.1
-    cam_data.clip_end = 450.0
-    cam_obj = bpy.data.objects.new(name="MainCamera", object_data=cam_data)
+    cam_data.clip_end = 350.0
+    cam_obj = bpy.data.objects.new(name, cam_data)
     scene.collection.objects.link(cam_obj)
     scene.camera = cam_obj
 
-    tgt = bpy.data.objects.new(name="CameraTarget", object_data=None)
+    tgt = bpy.data.objects.new(f"{name}_Target", None)
     scene.collection.objects.link(tgt)
+    con = cam_obj.constraints.new(type="TRACK_TO")
+    con.target = tgt
+    con.track_axis = "TRACK_NEGATIVE_Z"
+    con.up_axis = "UP_Y"
 
-    track = cam_obj.constraints.new(type="TRACK_TO")
-    track.target = tgt
-    track.track_axis = "TRACK_NEGATIVE_Z"
-    track.up_axis = "UP_Y"
-
-    for f in range(start_frame, end_frame + 1, 2):
+    step = 2
+    frames = list(range(start_f, end_f + 1, step))
+    if frames[-1] != end_f:
+        frames.append(end_f)
+    for f in frames:
         loc, tloc, lens = eval_camera_track(keyframes, f)
         cam_obj.location = loc
         tgt.location = tloc
@@ -875,13 +914,5 @@ def build_animated_camera(scene, keyframes, start_frame: int, end_frame: int):
         cam_obj.keyframe_insert("location", frame=f)
         tgt.keyframe_insert("location", frame=f)
         cam_data.keyframe_insert("lens", frame=f)
-
-    loc, tloc, lens = eval_camera_track(keyframes, end_frame)
-    cam_obj.location = loc
-    tgt.location = tloc
-    cam_data.lens = lens
-    cam_obj.keyframe_insert("location", frame=end_frame)
-    tgt.keyframe_insert("location", frame=end_frame)
-    cam_data.keyframe_insert("lens", frame=end_frame)
 
     return cam_obj, tgt

@@ -1,7 +1,11 @@
 """
-char_bridge.py — 2.5D Hybrid Character Integration Bridge (Python Free-Rig -> Blender 4.2 EEVEE)
-Computes per-frame camera-relative 360° azimuth so 2.5D characters genuinely turn in 3D space
-as the Blender camera orbits, cranes, and tracks around them, while casting real 3D shadows!
+char_bridge.py (v3) — 2.5D Hybrid Character Integration Bridge (Python Free-Rig -> Blender 4.2 EEVEE)
+Fixes CRITICAL v2 Bug:
+  - ALWAYS keyframes location, hide_render & hide_viewport across ALL scene frames (NEVER skips when
+    single_frame_override is set for texture swapping!). Guarantees Tashi, Nuka, Raka, Anouk, Haruka &
+    all 2.5D NPCs appear, move & hide at their exact intended frames!
+  - Adds TRUE Blender `parent_obj` support (e.g., parenting Raka & Anouk directly to `Boat_Root` in
+    Giethoorn!) while still computing accurate world-space 360° camera azimuth for turntable rendering!
 """
 
 import math
@@ -37,7 +41,6 @@ def compute_view_angle(cam_loc, char_loc, char_facing_yaw_deg: float) -> float:
     """
     dx = cam_loc[0] - char_loc[0]
     dy = cam_loc[1] - char_loc[1]
-    # Angle from character to camera where -Y (0, -1) is 0 deg
     cam_az_deg = math.degrees(math.atan2(dx, -dy))
     return (cam_az_deg - char_facing_yaw_deg) % 360.0
 
@@ -53,8 +56,8 @@ def render_character_frames_for_scene(
     workers: int = 4,
 ):
     """
-    Pre-render crisp transparent RGBA PNG frames for one 2.5D character for the given frame list.
-    Automatically delegates rasterization to system python (resvg_py) if Blender's bundled Python lacks it!
+    Pre-render crisp transparent RGBA PNG frames for one 2.5D character or NPC.
+    Supports `world_pos` (for parented actors like Boat_Root passengers) or `pos`.
     """
     import json
     import shutil
@@ -68,11 +71,13 @@ def render_character_frames_for_scene(
         out_png = os.path.join(out_dir, f"frame_{f:04d}.png")
         cam_loc, _, _ = eval_camera_track(cam_keyframes, f)
         st = dict(actor_state_fn(f))
+        world_pos = st.pop("world_pos", None)
         pos = st.pop("pos", (0.0, 0.0, 0.0))
+        st.pop("local_pos", None)
         facing = float(st.pop("facing_yaw", 0.0))
         st.pop("visible", True)
         st.pop("height", 1.72)
-        angle = compute_view_angle(cam_loc, pos, facing)
+        angle = compute_view_angle(cam_loc, world_pos if world_pos is not None else pos, facing)
         st.setdefault("frame", f)
         st.setdefault("fps", FPS)
         st.setdefault("animation", "free")
@@ -133,51 +138,48 @@ def create_character_billboard_in_blender(
     actor_state_fn,
     height_m: float = 1.72,
     tint_hex: str = "#FFFFFF",
-    tint_strength: float = 0.10,
+    tint_strength: float = 0.08,
     col=None,
     single_frame_override: int = None,
+    parent_obj=None,
 ):
     """
-    Mount a 2.5D Python character sequence on a real 3D Blender plane with:
+    Mount a 2.5D Python character/NPC sequence on a real 3D Blender plane:
       - Exact bottom-center feet anchor on ground Z (zero floating!)
-      - Horizontal Z-locked cylindrical billboard facing the 3D camera
-      - Real Alpha-Clipped EEVEE Next material casting TRUE 3D shadows on floors/props!
-      - Real 3D Z-depth occlusion behind/in front of foreground & midground props!
+      - Optional real Blender `parent_obj` (e.g., Boat_Root!) so passenger rides 100% locked with hull!
+      - Cylindrical Z-locked billboard facing 3D camera + casting real 3D shadows!
+      - ALWAYS keyframes location & visibility across EVERY scene frame (step=2) so characters never freeze or vanish!
     """
-    # Character sprite aspect ratio is 240:520 (width:height), feet sit around y=476/520 (8.5% from bottom)
     aspect = 240.0 / 520.0
     plane_h = height_m * (520.0 / 435.0)
     plane_w = plane_h * aspect
     foot_margin = plane_h * (44.0 / 520.0)
 
-    # Create vertical quad with origin at feet bottom-center!
     mesh = bpy.data.meshes.new(f"CharMesh_{name}")
     verts = [
         (-plane_w * 0.5, 0.0, -foot_margin),
-        (plane_w * 0.5, 0.0, -foot_margin),
-        (plane_w * 0.5, 0.0, plane_h - foot_margin),
+        ( plane_w * 0.5, 0.0, -foot_margin),
+        ( plane_w * 0.5, 0.0, plane_h - foot_margin),
         (-plane_w * 0.5, 0.0, plane_h - foot_margin),
     ]
     mesh.from_pydata(verts, [], [(0, 1, 2, 3)])
     uv_layer = mesh.uv_layers.new(name="UVMap")
-    uvs = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
-    for loop_idx, uv in enumerate(uvs):
+    for loop_idx, uv in enumerate([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]):
         uv_layer.data[loop_idx].uv = uv
     mesh.update()
 
     obj = bpy.data.objects.new(f"Char_{name}", mesh)
-    if col is not None:
-        col.objects.link(obj)
-    else:
-        bpy.context.scene.collection.objects.link(obj)
+    (col if col is not None else bpy.context.scene.collection).objects.link(obj)
+    if parent_obj is not None:
+        obj.parent = parent_obj
 
-    # Cylindrical billboard: rotates ONLY around Z so character stays strictly upright on floor!
+    # Cylindrical billboard facing 3D camera while staying strictly upright!
     con = obj.constraints.new(type="LOCKED_TRACK")
     con.target = cam_obj
     con.track_axis = "TRACK_NEGATIVE_Y"
     con.lock_axis = "LOCK_Z"
 
-    # Build crisp Alpha-Clipped 2.5D Hybrid Shader with real 3D shadow casting
+    # Crisp Alpha-Clipped 2.5D Hybrid Shader with real 3D shadow casting
     mat = bpy.data.materials.new(name=f"CharMat_{name}")
     mat.use_nodes = True
     mat.surface_render_method = "DITHERED"
@@ -199,7 +201,6 @@ def create_character_billboard_in_blender(
     tex.image = img
     tex.extension = "CLIP"
 
-    # Subtle ambient environment color harmony (keeps <0.5s Value Separation intact!)
     from style_engine import _hex_to_rgba
     tint_mix = nt.nodes.new("ShaderNodeMix")
     tint_mix.data_type = "RGBA"
@@ -212,7 +213,6 @@ def create_character_billboard_in_blender(
     em.inputs["Strength"].default_value = 1.02
     nt.links.new(tint_mix.outputs[2], em.inputs["Color"])
 
-    # Hard crisp alpha clip (> 0.35) so outlines stay razor-sharp & shadows are clean!
     alpha_gt = nt.nodes.new("ShaderNodeMath")
     alpha_gt.operation = "GREATER_THAN"
     alpha_gt.inputs[1].default_value = 0.35
@@ -224,23 +224,36 @@ def create_character_billboard_in_blender(
     nt.links.new(tr.outputs[0], mix_sh.inputs[1])
     nt.links.new(em.outputs[0], mix_sh.inputs[2])
     nt.links.new(mix_sh.outputs[0], out.inputs["Surface"])
-
     obj.data.materials.append(mat)
 
-    # Animate world position & visibility across scene frames
-    step = 1 if single_frame_override is not None else 2
-    frames_iter = [single_frame_override] if single_frame_override is not None else list(range(start_frame, end_frame + 1, step))
-    if single_frame_override is None and frames_iter[-1] != end_frame:
+    # CRITICAL FIX: ALWAYS keyframe position & visibility across the ENTIRE scene timeline!
+    # Never collapse to [single_frame_override], even when textures are swapped per-frame!
+    frames_iter = list(range(start_frame, end_frame + 1, 2))
+    if frames_iter[-1] != end_frame:
         frames_iter.append(end_frame)
+    if single_frame_override is not None and single_frame_override not in frames_iter:
+        frames_iter.append(single_frame_override)
+        frames_iter.sort()
 
+    prev_vis = None
     for f in frames_iter:
         st = actor_state_fn(f)
-        pos = st.get("pos", (0.0, 0.0, 0.0))
-        vis = st.get("visible", True)
+        pos = st.get("local_pos", st.get("pos", (0.0, 0.0, 0.0))) if parent_obj is not None else st.get("pos", (0.0, 0.0, 0.0))
+        vis = bool(st.get("visible", True))
         obj.location = pos
         obj.keyframe_insert("location", frame=f)
-        obj.hide_render = not vis
-        obj.hide_viewport = not vis
-        obj.keyframe_insert("hide_render", frame=f)
+        if prev_vis is None or vis != prev_vis or f == frames_iter[-1]:
+            obj.hide_render = not vis
+            obj.hide_viewport = not vis
+            obj.keyframe_insert("hide_render", frame=f)
+            obj.keyframe_insert("hide_viewport", frame=f)
+            prev_vis = vis
+
+    # Make hide_render & hide_viewport interpolation CONSTANT (sharp on/off, never accidental!)
+    if obj.animation_data and obj.animation_data.action:
+        for fc in obj.animation_data.action.fcurves:
+            if fc.data_path in ("hide_render", "hide_viewport"):
+                for kp in fc.keyframe_points:
+                    kp.interpolation = "CONSTANT"
 
     return obj, tex

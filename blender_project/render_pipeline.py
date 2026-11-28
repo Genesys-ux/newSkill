@@ -33,13 +33,13 @@ SCENE_MODULES = {
     "scene_05_nara": scene_05_nara,
 }
 
-# Hero Keyframes for instant multi-location visual audit (covers hook, cutaway, open Tashi booth, canal boat, open mailbox, bowing deer & safe outro!)
+# 12 High-Res Audit Keyframes containing ALL 8 Mandatory Interaction Verification Frames (2 per interaction!) + 4 Hero Establishing/Outro Frames!
 AUDIT_KEYFRAMES = {
-    "scene_01_diomede":   [16, 125, 462],
-    "scene_02_coober":    [585, 800],
-    "scene_03_thimphu":   [934, 1105],
-    "scene_04_giethoorn": [1335, 1504],
-    "scene_05_nara":      [1595, 1852, 2070],
+    "scene_01_diomede":   [16, 462],                 # 1A Hook + 1B 2 Islands & Nuka
+    "scene_02_coober":    [766, 808],                # INTERACTION 1A (Jack pushing glass) & 1B (Raka catching glass at bar!)
+    "scene_03_thimphu":   [1085, 1148],              # INTERACTION 2A (Tashi visible in open booth STOP Lane A) & 2B (Tashi conducting swap!)
+    "scene_04_giethoorn": [1342, 1492],              # INTERACTION 3A (Raka+Anouk locked on Boat_Root under bridge) & 3B (Anouk parcel parabola into open mailbox!)
+    "scene_05_nara":      [1600, 1852, 1894, 2065],  # Torii + INTERACTION 4A (3 spaced deer bowing politely) & 4B (Leader deer nibbling cracker!) + Safe Outro!
 }
 
 

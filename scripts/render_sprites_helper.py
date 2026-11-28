@@ -1,6 +1,6 @@
 """
 render_sprites_helper.py — External system-Python sprite batch renderer (uses resvg_py + Pillow).
-Called automatically by blender_project/char_bridge.py when running inside Blender's embedded Python.
+Supports ALL 6 hero characters AND all uniform 2.5D Python NPC classes from npc_25d_factory.py!
 """
 import json
 import os
@@ -18,6 +18,7 @@ from jack_character import JackCharacter
 from tashi_character import TashiCharacter
 from anouk_character import AnoukCharacter
 from haruka_character import HarukaCharacter
+from npc_25d_factory import NPC_CLASSES
 
 CHAR_CLASSES = {
     "RakaCharacter": RakaCharacter,
@@ -26,6 +27,7 @@ CHAR_CLASSES = {
     "TashiCharacter": TashiCharacter,
     "AnoukCharacter": AnoukCharacter,
     "HarukaCharacter": HarukaCharacter,
+    **NPC_CLASSES,
 }
 
 

@@ -84,10 +84,10 @@ jobs:
           path: build/keyframes/*.png
 
   # ---------------------------------------------------------------------------
-  # 2. Parallel 5-Scene Render Matrix (All 5 Locations Render Simultaneously!)
+  # 2. Parallel 5-Scene Render Matrix (Runs ONLY on manual workflow_dispatch after 8-frame PNG sign-off!)
   # ---------------------------------------------------------------------------
   render_scenes:
-    if: ${{ github.event.inputs.render_mode != 'keyframes_only' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.render_mode != 'keyframes_only' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -182,7 +182,7 @@ jobs:
   # 3. Assemble Seamless 70.5s Preview Clip + Real Raka VO + SFX Bed (MP4)
   # ---------------------------------------------------------------------------
   assemble_preview:
-    if: ${{ github.event.inputs.render_mode != 'keyframes_only' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.render_mode != 'keyframes_only' }}
     needs: render_scenes
     runs-on: ubuntu-latest
     steps:
