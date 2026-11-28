@@ -1,0 +1,205 @@
+name: Render 3D Animation Preview (Blender 4.2 EEVEE Next)
+
+on:
+  workflow_dispatch:
+    inputs:
+      render_mode:
+        description: "Preset kualitas render"
+        required: true
+        default: "preview_fast"
+        type: choice
+        options:
+          - preview_fast     # 540x960 @ 15fps (step=2), 6 samples (~6-10 min parallel!)
+          - preview_30fps    # 720x1280 @ 30fps (step=1), 8 samples (~15-22 min parallel)
+          - keyframes_only   # 720x1280, 12 hero keyframes audit sheet (~2-3 min)
+          - final_1080p      # 1080x1920 @ 30fps (step=1), 16 samples (broadcast HD)
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "blender_project/**"
+      - "characters/**"
+      - "scripts/**"
+      - ".github/workflows/render_preview.yml"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Fast 12-Keyframe High-Res Visual Audit Contact Sheet (All 5 Locations!)
+  # ---------------------------------------------------------------------------
+  audit_keyframes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Mesa Software OpenGL (LLVMpipe), Xvfb, FFmpeg & Python deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            xvfb libgl1-mesa-dri libglx-mesa0 libegl1 mesa-utils \
+            libxi6 libxkbcommon0 libsm6 libxrender1 libxxf86vm1 libxfixes3 \
+            ffmpeg xz-utils wget
+          python3 -m pip install --quiet --upgrade pip resvg-py pillow
+
+      - name: Cache & Setup Blender 4.2.16 LTS
+        id: cache-blender
+        uses: actions/cache@v4
+        with:
+          path: ~/blender-4.2
+          key: blender-4.2.16-linux-x64
+
+      - name: Download Blender 4.2.16 LTS (if not cached)
+        if: steps.cache-blender.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/blender-4.2
+          wget -q "https://download.blender.org/release/Blender4.2/blender-4.2.16-linux-x64.tar.xz" -O /tmp/blender.tar.xz || \
+          wget -q "https://download.blender.org/release/Blender4.2/blender-4.2.0-linux-x64.tar.xz" -O /tmp/blender.tar.xz
+          tar -xf /tmp/blender.tar.xz --strip-components=1 -C ~/blender-4.2
+          rm -f /tmp/blender.tar.xz
+
+      - name: Render 12 Beauty Audit Keyframes (720x1280)
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "true"
+          GALLIUM_DRIVER: "llvmpipe"
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          SYSTEM_PYTHON: "/usr/bin/python3"
+        run: |
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x1280x24 +extension GLX +render -noreset" \
+            ~/blender-4.2/blender -b --python blender_project/render_pipeline.py -- \
+            --mode keyframes --width 720 --height 1280 --samples 10
+          python3 scripts/stitch_contact_sheet.py
+
+      - name: Upload Keyframe Audit Contact Sheet & Individual Keyframes
+        uses: actions/upload-artifact@v4
+        with:
+          name: audit-keyframes-5-locations
+          path: build/keyframes/*.png
+
+  # ---------------------------------------------------------------------------
+  # 2. Parallel 5-Scene Render Matrix (All 5 Locations Render Simultaneously!)
+  # ---------------------------------------------------------------------------
+  render_scenes:
+    if: ${{ github.event.inputs.render_mode != 'keyframes_only' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        scene:
+          - scene_01_diomede
+          - scene_02_coober
+          - scene_03_thimphu
+          - scene_04_giethoorn
+          - scene_05_nara
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve Render Preset
+        id: preset
+        run: |
+          MODE="${{ github.event.inputs.render_mode || 'preview_fast' }}"
+          if [ "$MODE" = "final_1080p" ]; then
+            echo "width=1080" >> $GITHUB_OUTPUT
+            echo "height=1920" >> $GITHUB_OUTPUT
+            echo "samples=16" >> $GITHUB_OUTPUT
+            echo "step=1" >> $GITHUB_OUTPUT
+          elif [ "$MODE" = "preview_30fps" ]; then
+            echo "width=720" >> $GITHUB_OUTPUT
+            echo "height=1280" >> $GITHUB_OUTPUT
+            echo "samples=8" >> $GITHUB_OUTPUT
+            echo "step=1" >> $GITHUB_OUTPUT
+          else
+            echo "width=540" >> $GITHUB_OUTPUT
+            echo "height=960" >> $GITHUB_OUTPUT
+            echo "samples=6" >> $GITHUB_OUTPUT
+            echo "step=2" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Install Mesa Software OpenGL (LLVMpipe), Xvfb, FFmpeg & Python deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            xvfb libgl1-mesa-dri libglx-mesa0 libegl1 mesa-utils \
+            libxi6 libxkbcommon0 libsm6 libxrender1 libxxf86vm1 libxfixes3 \
+            ffmpeg xz-utils wget
+          python3 -m pip install --quiet --upgrade pip resvg-py pillow
+
+      - name: Cache & Setup Blender 4.2.16 LTS
+        id: cache-blender
+        uses: actions/cache@v4
+        with:
+          path: ~/blender-4.2
+          key: blender-4.2.16-linux-x64
+
+      - name: Download Blender 4.2.16 LTS (if not cached)
+        if: steps.cache-blender.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/blender-4.2
+          wget -q "https://download.blender.org/release/Blender4.2/blender-4.2.16-linux-x64.tar.xz" -O /tmp/blender.tar.xz || \
+          wget -q "https://download.blender.org/release/Blender4.2/blender-4.2.0-linux-x64.tar.xz" -O /tmp/blender.tar.xz
+          tar -xf /tmp/blender.tar.xz --strip-components=1 -C ~/blender-4.2
+          rm -f /tmp/blender.tar.xz
+
+      - name: Render ${{ matrix.scene }} (EEVEE Next + 2.5D Hybrid Characters)
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "true"
+          GALLIUM_DRIVER: "llvmpipe"
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          SYSTEM_PYTHON: "/usr/bin/python3"
+        run: |
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x1280x24 +extension GLX +render -noreset" \
+            ~/blender-4.2/blender -b --python blender_project/render_pipeline.py -- \
+            --mode scene \
+            --scene ${{ matrix.scene }} \
+            --width ${{ steps.preset.outputs.width }} \
+            --height ${{ steps.preset.outputs.height }} \
+            --samples ${{ steps.preset.outputs.samples }} \
+            --step ${{ steps.preset.outputs.step }}
+
+      - name: Upload ${{ matrix.scene }} Frames
+        uses: actions/upload-artifact@v4
+        with:
+          name: frames-${{ matrix.scene }}
+          path: build/frames/${{ matrix.scene }}/frame_*.png
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # 3. Assemble Seamless 70.5s Preview Clip + Real Raka VO + SFX Bed (MP4)
+  # ---------------------------------------------------------------------------
+  assemble_preview:
+    if: ${{ github.event.inputs.render_mode != 'keyframes_only' }}
+    needs: render_scenes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install FFmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Download All 5 Rendered Scene Frame Sets
+        uses: actions/download-artifact@v4
+        with:
+          pattern: frames-scene_*
+          path: build/frames
+
+      - name: Normalize Downloaded Folder Paths & Assemble Final Preview MP4
+        run: |
+          for s in scene_01_diomede scene_02_coober scene_03_thimphu scene_04_giethoorn scene_05_nara; do
+            if [ -d "build/frames/frames-$s" ]; then
+              mv "build/frames/frames-$s" "build/frames/$s"
+            fi
+          done
+          MODE="${{ github.event.inputs.render_mode || 'preview_fast' }}"
+          STEP=2
+          if [ "$MODE" = "preview_30fps" ] || [ "$MODE" = "final_1080p" ]; then
+            STEP=1
+          fi
+          python3 scripts/assemble_preview.py --frames-root build/frames --step "$STEP" --out dist/preview_75s_9x16.mp4
+
+      - name: Upload Final Preview Clip MP4
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview-75s-9x16-video
+          path: dist/preview_75s_9x16.mp4
+          retention-days: 30

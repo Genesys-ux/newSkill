@@ -1,0 +1,155 @@
+"""
+render_pipeline.py — Master Blender 4.2 EEVEE Next Build & Render Orchestrator
+Usage inside Blender:
+  blender -b --python blender_project/render_pipeline.py -- --mode keyframes --width 540 --height 960 --samples 8
+  blender -b --python blender_project/render_pipeline.py -- --mode scene --scene scene_01_diomede --width 540 --height 960 --samples 8 --step 2
+"""
+
+import argparse
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BP_DIR = os.path.join(ROOT, "blender_project")
+CHAR_DIR = os.path.join(ROOT, "characters")
+for p in (BP_DIR, CHAR_DIR):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+import bpy
+from timeline import SCENES
+
+import scene_01_diomede
+import scene_02_coober
+import scene_03_thimphu
+import scene_04_giethoorn
+import scene_05_nara
+
+SCENE_MODULES = {
+    "scene_01_diomede": scene_01_diomede,
+    "scene_02_coober": scene_02_coober,
+    "scene_03_thimphu": scene_03_thimphu,
+    "scene_04_giethoorn": scene_04_giethoorn,
+    "scene_05_nara": scene_05_nara,
+}
+
+# Hero Keyframes for instant multi-location visual audit (covers hook, cutaway, 360 orbit, canal, bowing deer & outro!)
+AUDIT_KEYFRAMES = {
+    "scene_01_diomede": [18, 125, 455],
+    "scene_02_coober":  [580, 795],
+    "scene_03_thimphu": [934, 1110],
+    "scene_04_giethoorn": [1320, 1470],
+    "scene_05_nara":    [1600, 1858, 2065],
+}
+
+
+def _swap_character_textures(char_map, frame_num: int):
+    """Guarantee exact frame_XXXX.png sprite match on every rendered frame (zero offset drift!)."""
+    for _, (_, tex_node, sdir) in char_map.items():
+        png_path = os.path.join(sdir, f"frame_{frame_num:04d}.png")
+        if os.path.exists(png_path):
+            old_img = tex_node.image
+            new_img = bpy.data.images.load(png_path, check_existing=False)
+            tex_node.image = new_img
+            if old_img and old_img.users == 0:
+                bpy.data.images.remove(old_img)
+
+
+def render_keyframes(width=540, height=960, samples=8, scenes_filter=None):
+    out_dir = os.path.join(ROOT, "build", "keyframes")
+    os.makedirs(out_dir, exist_ok=True)
+    targets = scenes_filter or list(SCENE_MODULES.keys())
+    for sname in targets:
+        mod = SCENE_MODULES[sname]
+        kfs = AUDIT_KEYFRAMES[sname]
+        print(f"\n=== Building & Auditing {sname} keyframes {kfs} ===", flush=True)
+        scene, char_map = mod.build_scene(
+            width=width, height=height, samples=samples,
+            frames_for_sprites=kfs, single_frame_override=kfs[0],
+        )
+        for f in kfs:
+            scene.frame_set(f)
+            _swap_character_textures(char_map, f)
+            out_png = os.path.join(out_dir, f"{sname}_f{f:04d}.png")
+            scene.render.filepath = out_png
+            bpy.ops.render.render(write_still=True)
+            print(f"[Keyframe] Saved {out_png}", flush=True)
+
+
+def render_full_scene(sname: str, width=540, height=960, samples=8, step=1, save_blend=False):
+    mod = SCENE_MODULES[sname]
+    sf = SCENES[sname]["start"]
+    ef = SCENES[sname]["end"]
+    frames = list(range(sf, ef, step))
+    if frames[-1] != ef - 1:
+        frames.append(ef - 1)
+
+    print(f"\n=== Building {sname}: {len(frames)} frames ({sf}..{ef-1}, step={step}) @ {width}x{height} ===", flush=True)
+    scene, char_map = mod.build_scene(
+        width=width, height=height, samples=samples,
+        frames_for_sprites=frames, single_frame_override=frames[0],
+    )
+    if save_blend:
+        bdir = os.path.join(ROOT, "build", "blends")
+        os.makedirs(bdir, exist_ok=True)
+        bpath = os.path.join(bdir, f"{sname}.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=bpath)
+        print(f"[Blend] Saved {bpath}", flush=True)
+
+    out_dir = os.path.join(ROOT, "build", "frames", sname)
+    os.makedirs(out_dir, exist_ok=True)
+    for idx, f in enumerate(frames):
+        scene.frame_set(f)
+        _swap_character_textures(char_map, f)
+        out_png = os.path.join(out_dir, f"frame_{idx:05d}.png")
+        scene.render.filepath = out_png
+        bpy.ops.render.render(write_still=True)
+        if idx % 20 == 0 or idx == len(frames) - 1:
+            print(f"[{sname}] Rendered {idx + 1}/{len(frames)} (scene frame {f})", flush=True)
+
+
+def verify_all_builds(width=540, height=960, samples=8, save_blend=False):
+    """Build all 5 scenes & step through audit frames (no OpenGL needed) to verify 0 errors."""
+    for sname, mod in SCENE_MODULES.items():
+        kfs = AUDIT_KEYFRAMES[sname]
+        print(f"\n=== Verifying build: {sname} (audit frames {kfs}) ===", flush=True)
+        scene, char_map = mod.build_scene(
+            width=width, height=height, samples=samples,
+            frames_for_sprites=kfs, single_frame_override=kfs[0],
+        )
+        for f in kfs:
+            scene.frame_set(f)
+            _swap_character_textures(char_map, f)
+        if save_blend:
+            bdir = os.path.join(ROOT, "build", "blends")
+            os.makedirs(bdir, exist_ok=True)
+            bpath = os.path.join(bdir, f"{sname}.blend")
+            bpy.ops.wm.save_as_mainfile(filepath=bpath)
+        print(f"[OK] {sname}: {len(scene.objects)} objects, {len(bpy.data.materials)} materials verified!", flush=True)
+
+
+def main():
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mode", choices=["keyframes", "scene", "verify"], default="keyframes")
+    parser.add_argument("--scene", default="scene_01_diomede")
+    parser.add_argument("--width", type=int, default=540)
+    parser.add_argument("--height", type=int, default=960)
+    parser.add_argument("--samples", type=int, default=8)
+    parser.add_argument("--step", type=int, default=1)
+    parser.add_argument("--save-blend", action="store_true")
+    args = parser.parse_args(argv)
+
+    if args.mode == "verify":
+        verify_all_builds(width=args.width, height=args.height, samples=args.samples, save_blend=args.save_blend)
+    elif args.mode == "keyframes":
+        render_keyframes(width=args.width, height=args.height, samples=args.samples)
+    else:
+        render_full_scene(
+            args.scene, width=args.width, height=args.height,
+            samples=args.samples, step=args.step, save_blend=args.save_blend,
+        )
+
+
+if __name__ == "__main__":
+    main()

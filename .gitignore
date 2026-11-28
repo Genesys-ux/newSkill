@@ -1,0 +1,8 @@
+build/
+dist/
+__pycache__/
+*.pyc
+.DS_Store
+characters/previews/*.mp4
+audio/vo_raka_full.mp3
+audio/vo_raka_timestamps.json
