@@ -1,22 +1,17 @@
 """
-scene_05_nara.py (v3 Studio Overhaul) — Location 5: Taman Nara, Jepang + Comedy Outro Freeze-Frame
+scene_05_nara.py (v4 Real GLB Asset Integration) — Taman Nara, Jepang + Comedy Outro Freeze-Frame
 Frames 1542..2115 (51.40s .. 70.50s @ 30fps)
-Revisions Applied:
-  - INTERACTION #4 VERIFIED (00:58-01:04):
-    * 3 Subdivided Organic Sika Deer spaced >= 1.50m apart from each other AND >= 1.60m from Raka's center
-      (ZERO deer overlap, ZERO collision with Raka's face!)
-    * Prominent brown round Shika-Senbei cracker disc tied in red paper band mounted cleanly at Raka's
-      outstretched right hand (`(-0.60, 1.98, 1.16)`)!
-    * Deer perform 2 unmistakable polite Japanese bows IN PLACE (`f=1824..1876`: Neck_Base `-44°`, Head `-28°` ->
-      muzzle dips politely below cracker without ever touching Raka's face!), THEN leader deer steps gently forward
-      (`f=1878..1908`) to nibble the cracker straight from Raka's outstretched hand!
-  - Smooth cream-sand gravel path (ZERO noisy checkerboard brick pattern!) + dense micro clutter around every base!
-  - CLOSED AUTUMN FOREST HORIZON: Far 2nd Torii gate, majestic 5-story Kofuku-ji Pagoda rising above a lush wall of
-    autumn red/orange/gold maple trees & towering dark Japanese cedars + Ishidoro stone lantern avenue!
-  - Uniform 2.5D Python Nara Park Visitor NPCs (`NPC_Nara_1`, `NPC_Nara_2`) strolling along the park path!
-  - Soft glowing semi-transparent falling maple leaves excluded from Line Art (ZERO black flying dots!)
-  - Thin GP Line Art (`hero=3`, `ctx=1`) + Light-Path Crisp Golden Autumn Sky + Low 19° Sun + AO Contact Shadows!
-  - Outro Title Plaque ("FAKTA GILA\nDUNIA!") pops cleanly at f=2030 (67.7s) in 9:16 safe-area!
+Real GLB Catalog Assets Integrated (apply_cel_shade=True):
+  - `deer` & `stag`: REAL RIGGED & ANIMATED 3D Sika Deer & Stag (`Idle_AnimalArmature` -> `Idle_Headlow_AnimalArmature`
+    polite bow in place -> `Eating_AnimalArmature` stepping forward to nibble Raka's outstretched Shika-Senbei!)
+    + background grazing deer herd + Outro cheeky deer walking in & nibbling Raka's yellow jacket hem!
+  - `tree_2`..`tree_6` & `twisted_tree`..`twisted_tree_4`: Instanced Japanese Autumn Maple trees tinted vivid Momiji
+    crimson, tangerine & amber gold (0.85..1.15 scale, random Z, raycast grounded)!
+  - `pine`..`pine_5`: Instanced towering dark Nara Cedar forest backdrop closing 100% of park horizon!
+  - `bench`, `bicycle`, `rock_medium`..`rock_medium_3`, `bush`, `fern`, `grass`, `tall_grass`, `flower_petal`, `pebble_round`, `mushroom`:
+    Real park benches, visitor bike, mossy rocks, stepping paths & autumn ground micro-clutter!
+  - Keeps verified INTERACTION #4 (3 deer spaced >= 1.55m apart & clear of Raka's face, prominent Shika-Senbei cracker,
+    polite bow in place -> nibble cracker, plus 9:16 Safe-Area "FAKTA GILA\nDUNIA!" Outro Title)!
 """
 
 import math
@@ -28,11 +23,11 @@ from style_engine import (
     reset_scene, configure_render, ensure_collection, make_toon_material,
     setup_painterly_world, setup_grease_pencil_line_art,
     create_mesh_box, create_mesh_cylinder, create_mesh_ellipsoid,
-    create_displaced_terrain, make_safe_3d_plaque, scatter_micro_clutter,
+    create_displaced_terrain, make_safe_3d_plaque,
     set_visibility_window, animate_popup, animate_procedural_wave,
     build_animated_camera,
 )
-from asset_library import build_stylized_tree, build_organic_sika_deer
+from asset_loader import import_asset, scatter_asset_instances, set_rig_action_sequence
 from char_bridge import (
     load_vo_lipsync, render_character_frames_for_scene, create_character_billboard_in_blender,
 )
@@ -50,12 +45,9 @@ CAMERA_KEYFRAMES = [
     (1542, (-1.6, -12.4, 2.55), ( 0.0,  -2.2, 2.35), 24.0, "snap"),
     (1615, ( 0.35, -6.8, 2.15), ( 0.0,   4.2, 1.85), 25.0, "expo"),
     (1740, (-1.45, -2.65, 1.85), (-0.75, 2.65, 1.38), 26.0, "expo"),
-    # 1825..1908: Crisp wide-open framing showing Raka LEFT (-1.20) + Shika-Senbei (-0.60) + 3 spaced organic bowing deer RIGHT (+0.50..+1.65)!
     (1825, (-0.15, -2.55, 1.68), ( 0.18, 2.00, 1.18), 25.0, "overshoot"),
     (1898, (-0.15, -2.40, 1.60), ( 0.15, 2.00, 1.14), 26.0, "expo"),
-    # 1908..1968: Warm energetic push-in on Raka's big proud smile
     (1968, (-0.42, -0.82, 1.68), (-0.50, 2.00, 1.48), 30.0, "overshoot"),
-    # 1968..2048: Pull back revealing cheeky deer tugging Raka's jacket hem + safe-area 2-line title!
     (2048, ( 0.00, -1.65, 1.62), ( 0.00, 2.00, 1.48), 28.0, "overshoot"),
     (2115, ( 0.00, -1.65, 1.62), ( 0.00, 2.00, 1.48), 28.0, "linear"),
 ]
@@ -106,7 +98,6 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
     col_fx = ensure_collection("05_FX_Living")
     col_chars = ensure_collection("06_Characters")
 
-    # Light-Path Crisp Golden Autumn Sky + Low 19° Back-Side Sun + Light Distance Mist!
     setup_painterly_world(
         scene,
         zenith_hex="#3F609E",
@@ -115,7 +106,7 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
         cloud_hex="#FFF5DC",
         sun_hex="#FFD07A",
         sun_energy=4.8,
-        sun_rot_deg=(71, 14, 148),   # 19° golden autumn low sun casting crisp long tree & deer shadows!
+        sun_rot_deg=(71, 14, 148),
         fill_hex="#7A9ED8",
         fill_energy=0.35,
         ambient_hex="#8A7696",
@@ -128,7 +119,6 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
         cloud_col=col_env,
     )
 
-    # Smooth warm cream-sand gravel path (ZERO noisy checkerboard brick tiles!)
     mat_gravel = make_toon_material("NaraSandGravel", "#DFCCB0", tex_type="painted", tex_scale=3.2, tex_contrast=0.10, shadow_factor=0.36, shadow_blue=0.48, ao_strength=0.36)
     mat_grass = make_toon_material("NaraAutumnLawn", "#6F883B", tex_type="foliage", tex_scale=4.2, tex_contrast=0.20, shadow_factor=0.30, ao_strength=0.36)
     mat_torii_r = make_toon_material("ToriiVermilion", "#DE2C20", tex_type="wood", tex_scale=2.2, shadow_factor=0.30, highlight_boost=0.24)
@@ -142,10 +132,8 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
     mat_maple_r = make_toon_material("FallLeafRed", "#E04228", emit_strength=0.85, alpha=0.82)
     mat_maple_o = make_toon_material("FallLeafOrange", "#F5862A", emit_strength=0.85, alpha=0.82)
     mat_maple_g = make_toon_material("FallLeafGold", "#F8C236", emit_strength=0.85, alpha=0.82)
-    mat_leaf_gr = make_toon_material("GroundLeafRed", "#D43B24", tex_type="foliage")
-    mat_leaf_go = make_toon_material("GroundLeafOrg", "#EB7B22", tex_type="foliage")
 
-    # 1) ROLLING AUTUMN PARK MEADOW + SMOOTH GRAVEL WALKWAY + CLOSED FOREST HORIZON!
+    # 1) ROLLING AUTUMN PARK MEADOW + SMOOTH GRAVEL WALKWAY + PAGODA + 2ND TORII GATE
     lawn = create_displaced_terrain(
         "NaraParkLawn", 96.0, 96.0, subdiv=38,
         height_fn=lambda x, y: (0.0 if abs(x) < 3.2 else math.sin(x * 0.25) * 0.24 + (abs(x) - 3.2) * 0.04) + max(0.0, (y - 22.0) * 0.14),
@@ -154,16 +142,14 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
     lawn.location = (0, 8, -0.04)
     create_mesh_box("NaraGravelWalkway", (5.2, 52.0, 0.08), loc=(0, 6.0, -0.04), mat=mat_gravel, col=col_env, bevel=0.02)
 
-    # Grand 5-Story Kofuku-ji Pagoda + Second Distant Vermilion Torii Gate closing park vista!
     pag_grp = bpy.data.objects.new("Kofukuji5StoryPagoda", None)
     pag_grp.location = (-4.8, 24.5, 0.0)
     col_env.objects.link(pag_grp)
     for tier_i in range(5):
         s_t = 1.0 - tier_i * 0.11
         tz = tier_i * 2.55
-        b = create_mesh_box(f"PagBody_{tier_i}", (3.6 * s_t, 3.6 * s_t, 1.65), loc=(0, 0, tz), mat=mat_torii_r if tier_i % 2 == 0 else mat_pagoda, col=col_env, bevel=0.04)
-        rf = create_mesh_box(f"PagRoof_{tier_i}", (5.8 * s_t, 5.8 * s_t, 0.54), loc=(0, 0, tz + 1.65), mat=mat_pagoda, col=col_env, bevel=0.06)
-        b.parent = pag_grp; rf.parent = pag_grp
+        create_mesh_box(f"PagBody_{tier_i}", (3.6 * s_t, 3.6 * s_t, 1.65), loc=(0, 0, tz), mat=mat_torii_r if tier_i % 2 == 0 else mat_pagoda, col=col_env, bevel=0.04).parent = pag_grp
+        create_mesh_box(f"PagRoof_{tier_i}", (5.8 * s_t, 5.8 * s_t, 0.54), loc=(0, 0, tz + 1.65), mat=mat_pagoda, col=col_env, bevel=0.06).parent = pag_grp
     create_mesh_cylinder("PagSpire", 0.13, 3.8, segments=8, loc=(0, 0, 12.75), mat=mat_gold, col=col_env, radius_top=0.02).parent = pag_grp
 
     _build_torii_gate("FarToriiGate", (0.2, 16.5, 0.0), 0.92, col_env, mat_torii_r, mat_torii_b)
@@ -172,7 +158,6 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
     torii = _build_torii_gate("HeroToriiGate", (0.0, -7.2, 0.0), 1.0, col_hero, mat_torii_r, mat_torii_b)
     animate_popup(torii, start_f=START_F + 2, dur_f=15, drop_z=2.8)
 
-    # Haruka's Wooden Shika-Senbei Cart back-left
     cart = bpy.data.objects.new("HarukaSenbeiCart", None)
     cart.location = (-2.65, 3.85, 0.0)
     cart.rotation_euler = (0, 0, math.radians(-22))
@@ -188,29 +173,27 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
         create_mesh_cylinder(f"SenbeiBand_{si}", 0.146, 0.075, segments=14, loc=(-0.44 + si * 0.44, -0.10, 1.30), mat=mat_band, col=col_fx).parent = cart
     make_safe_3d_plaque("CartPriceSign", "SHIKA SENBEI\n200 YEN", (0.0, -0.54, 0.72), "#F6EFE2", "#261B1A", col_hero, max_width_m=0.88, border_hex="#D92B22").parent = cart
 
-    # --- PHYSICAL INTERACTION #4: PROMINENT ROUND SHIKA-SENBEI CRACKER AT RAKA'S OUTSTRETCHED RIGHT HAND! ---
     hero_senbei = bpy.data.objects.new("RakaHeroSenbei", None)
-    hero_senbei.location = (-0.60, 1.98, 1.16)
+    hero_senbei.location = (-0.60, 1.98, 1.12)
     col_hero.objects.link(hero_senbei)
-    # Tilted slightly toward camera so round brown cracker silhouette + red paper band read unmistakably!
     for ci in range(4):
         create_mesh_cylinder(f"RakaSenbeiDisc_{ci}", 0.14, 0.032, segments=16, loc=(0, 0, ci * 0.036), rot=(math.radians(52), math.radians(-18), 0), mat=mat_senbei, col=col_hero, pivot_bottom=False).parent = hero_senbei
     create_mesh_cylinder("RakaHeroBand", 0.146, 0.068, segments=16, loc=(0, 0, 0.054), rot=(math.radians(52), math.radians(-18), 0), mat=mat_band, col=col_fx, pivot_bottom=False).parent = hero_senbei
 
-    set_visibility_window(hero_senbei, show_frame=1782, hide_frame=1912)
+    set_visibility_window(hero_senbei, show_frame=1782, hide_frame=1914)
     for f, sloc, ssc in [
-        (1782, (-0.75, 2.02, 1.18), 0.25),
-        (1798, (-0.58, 1.98, 1.24), 1.15),   # Clearly held out in front of Raka (-1.20)!
-        (1852, (-0.58, 1.98, 1.18), 1.15),   # Steady during deer polite bow!
-        (1888, (-0.52, 1.98, 1.14), 1.15),   # Offered cleanly as leader deer steps in to nibble!
-        (1908, (-0.48, 1.98, 1.12), 0.35),   # Nibbled happily!
+        (1782, (-0.75, 2.02, 1.14), 0.25),
+        (1798, (-0.58, 1.98, 1.16), 1.15),
+        (1852, (-0.58, 1.98, 1.12), 1.15),
+        (1894, (-0.50, 1.98, 1.05), 1.15),
+        (1910, (-0.46, 1.98, 1.02), 0.35),
     ]:
         hero_senbei.location = sloc
         hero_senbei.scale = (ssc, ssc, ssc)
         hero_senbei.keyframe_insert("location", frame=f)
         hero_senbei.keyframe_insert("scale", frame=f)
 
-    # 3) STORYTELLING PROPS & DENSE AUTUMN FOREST HORIZON CLOSURE!
+    # 3) STORYTELLING PROPS & INSTANCED REAL GLB AUTUMN MAPLE & CEDAR FOREST HORIZON!
     lanterns = []
     for i in range(10):
         side = -1 if i % 2 == 0 else 1
@@ -221,40 +204,66 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
     create_mesh_cylinder("DeerSignPost", 0.05, 1.45, segments=8, loc=(2.85, -2.6, 0.0), mat=mat_torii_b, col=col_ctx)
     make_safe_3d_plaque("DeerCaution", "CAUTION\nDEER!", (2.85, -2.62, 1.55), "#F4C21D", "#1E1822", col_ctx, max_width_m=0.84, border_hex="#1E1822", rot_z=math.radians(16))
 
-    maple_palettes = [
-        ["#D93824", "#EB5830", "#B5261A"],
-        ["#F27E24", "#FA9D38", "#D95B1C"],
-        ["#F5BC30", "#F9D04E", "#E09620"],
-    ]
+    # REAL GLB Park Benches (`bench`), Parked Bicycle (`bicycle`) & Mossy Park Boulders (`rock_medium`)!
+    import_asset("bench", loc=(3.85, 1.6, 0.0), rot_z=math.radians(-82), target_height_m=0.88, col=col_ctx, apply_cel_shade=True, ground_obj=lawn, embed=0.02, name="NaraGLBBench_R")
+    import_asset("bench", loc=(-4.05, 6.8, 0.0), rot_z=math.radians(82), target_height_m=0.88, col=col_ctx, apply_cel_shade=True, ground_obj=lawn, embed=0.02, name="NaraGLBBench_L")
+    import_asset("bicycle", loc=(-3.65, -4.8, 0.0), rot_z=math.radians(32), target_height_m=1.06, col=col_ctx, apply_cel_shade=True, ground_obj=lawn, embed=0.01, name="NaraVisitorBike")
+
+    # Instanced REAL GLB Autumn Japanese Maple (`tree_2..6`, `twisted_tree..4` tinted Crimson/Tangerine/Gold!) & Nara Cedars (`pine..5`)!
+    t_rng = random.Random(510)
+    momiji_tints = ["#D93824", "#F27E24", "#F5BC30"]
+    maple_keys = ["tree_2", "tree_3", "tree_4", "twisted_tree", "twisted_tree_2", "tree_5"]
+    pine_keys = ["pine", "pine_2", "pine_3", "pine_4", "pine_5"]
     tree_specs = [
-        (-5.4, -5.2, 1.15, "maple", 0, col_ctx), ( 5.5, -3.8, 1.18, "maple", 1, col_ctx),
-        (-5.6,  2.8, 1.22, "maple", 2, col_ctx), ( 5.6,  4.2, 1.15, "maple", 0, col_ctx),
-        (-5.0, 11.0, 1.25, "maple", 1, col_ctx), ( 5.0, 11.8, 1.22, "maple", 2, col_ctx),
-        # Continuous Dense Autumn Maple & Japanese Cedar Forest Backdrop closing 100% of Nara horizon!
-        (-10.5, 18.0, 1.45, "maple", 0, col_env), (-5.8, 19.5, 1.42, "pine",  0, col_env),
-        (-1.4,  21.5, 1.48, "maple", 1, col_env), ( 2.6, 20.5, 1.50, "pine",  0, col_env),
-        ( 6.8,  19.0, 1.42, "maple", 2, col_env), (11.2, 18.5, 1.45, "pine",  0, col_env),
-        (-7.8,  27.5, 1.65, "pine",  0, col_env), ( 0.4, 28.5, 1.68, "maple", 0, col_env),
-        ( 5.4,  27.0, 1.65, "pine",  0, col_env), (-3.2, 31.0, 1.72, "pine",  0, col_env),
+        (-5.4, -5.2, 6.4, "maple", 0, col_ctx), ( 5.5, -3.8, 6.6, "maple", 1, col_ctx),
+        (-5.6,  2.8, 6.8, "maple", 2, col_ctx), ( 5.6,  4.2, 6.5, "maple", 0, col_ctx),
+        (-5.0, 11.0, 7.0, "maple", 1, col_ctx), ( 5.0, 11.8, 6.9, "maple", 2, col_ctx),
+        # Continuous Dense Autumn Maple & Cedar Forest Backdrop closing 100% of Nara horizon!
+        (-10.5, 18.0, 8.2, "maple", 0, col_env), (-5.8, 19.5, 8.4, "pine",  0, col_env),
+        (-1.4,  21.5, 8.6, "maple", 1, col_env), ( 2.6, 20.5, 8.8, "pine",  0, col_env),
+        ( 6.8,  19.0, 8.2, "maple", 2, col_env), (11.2, 18.5, 8.5, "pine",  0, col_env),
+        (-7.8,  27.5, 9.5, "pine",  0, col_env), ( 0.4, 28.5, 9.6, "maple", 0, col_env),
+        ( 5.4,  27.0, 9.4, "pine",  0, col_env), (-3.2, 31.0, 9.8, "pine",  0, col_env),
     ]
-    for idx, (tx, ty, sc, st, pal_i, tcol) in enumerate(tree_specs):
-        f_hexes = maple_palettes[pal_i] if st == "maple" else ["#235036", "#306646", "#1C3F2B"]
-        _, can_g = build_stylized_tree(f"NaraTree_{idx}", (tx, ty, 0.0), sc, "#5C402D", f_hexes, style=st, col=tcol, seed=500 + idx)
+    for idx, (tx, ty, th, st, pal_i, tcol) in enumerate(tree_specs):
+        key = maple_keys[idx % len(maple_keys)] if st == "maple" else pine_keys[idx % len(pine_keys)]
+        tint = momiji_tints[pal_i] if st == "maple" else "#235238"
+        tr = import_asset(
+            key, loc=(tx, ty, 0.0), rot_z=t_rng.uniform(0, math.tau),
+            target_height_m=th, scale_mult=t_rng.uniform(0.85, 1.15),
+            col=tcol, apply_cel_shade=True,
+            tint_hex=tint, tint_strength=0.72 if st == "maple" else 0.32,
+            tint_material_filter=["leaves"], ground_obj=lawn, embed=0.10,
+            name=f"NaraGLBTree_{idx}",
+        )
         for f in range(START_F, END_F + 1, 30):
-            can_g.rotation_euler = (math.sin(f * 0.07 + idx) * 0.03, math.cos(f * 0.06 + idx) * 0.03, 0)
-            can_g.keyframe_insert("rotation_euler", frame=f)
+            tr.rotation_euler = (math.sin(f * 0.07 + idx) * 0.015, math.cos(f * 0.06 + idx) * 0.015, tr.rotation_euler.z)
+            tr.keyframe_insert("rotation_euler", frame=f)
 
-    for bx, by in [(3.85, 1.6), (-4.05, 6.8)]:
-        b_grp = bpy.data.objects.new(f"ParkBench_{bx}", None)
-        b_grp.location = (bx, by, 0.0)
-        b_grp.rotation_euler = (0, 0, math.radians(-82 if bx > 0 else 82))
-        col_ctx.objects.link(b_grp)
-        create_mesh_box(f"BenchSeat_{bx}", (1.65, 0.52, 0.09), loc=(0, 0, 0.42), mat=mat_wood, col=col_ctx, bevel=0.02).parent = b_grp
-        create_mesh_box(f"BenchBack_{bx}", (1.65, 0.08, 0.42), loc=(0, 0.24, 0.48), rot=(math.radians(-12), 0, 0), mat=mat_wood, col=col_ctx, bevel=0.02).parent = b_grp
-        for lx in (-0.68, 0.68):
-            create_mesh_box(f"BenchLeg_{bx}_{lx}", (0.10, 0.46, 0.44), loc=(lx, 0, 0.0), mat=mat_torii_b, col=col_ctx, bevel=0.01).parent = b_grp
+    # Instanced REAL GLB Mossy Park Boulders, Bushes, Ferns, Grass, Pebbles & Autumn Petals (random Z + 0.85..1.15 scale!)
+    scatter_asset_instances(
+        ["rock_medium", "rock_medium_2", "rock_medium_3"], lawn,
+        cluster_centers=[(-4.4, -2.5), (4.6, 0.2), (-4.5, 8.5), (4.5, 9.2)],
+        per_cluster=2, cluster_radius=1.4, scale_range=(0.85, 1.15), target_height_m=0.85,
+        col=col_ctx, apply_cel_shade=True, tint_hex="#6D7A66", tint_strength=0.35,
+        seed=512, embed=0.12, name_prefix="NaraBoulder",
+    )
+    scatter_asset_instances(
+        ["bush", "fern", "grass", "tall_grass", "mushroom"], lawn,
+        cluster_centers=[(-2.9, -3.0), (2.9, -1.2), (-3.0, 4.8), (3.0, 5.6), (-2.3, -7.2), (2.3, -7.2)],
+        per_cluster=5, cluster_radius=1.15, scale_range=(0.85, 1.15), target_height_m=0.42,
+        col=col_clut, apply_cel_shade=True, path_exclusion_fn=lambda x, y: abs(x) < 2.05,
+        seed=55, embed=0.02, name_prefix="NaraFoliageClut",
+    )
+    scatter_asset_instances(
+        ["pebble_round", "pebble_round_2", "flower_petal"], lawn,
+        cluster_centers=[(-2.6, -1.0), (2.6, 0.5), (-2.6, 3.8), (2.6, 4.4)],
+        per_cluster=6, cluster_radius=1.05, scale_range=(0.85, 1.15), target_height_m=0.07,
+        col=col_clut, apply_cel_shade=True, tint_hex="#E26426", tint_strength=0.45,
+        path_exclusion_fn=lambda x, y: abs(x) < 1.95, seed=56, embed=0.01, name_prefix="NaraGroundLeaf",
+    )
 
-    # 4) SOFT GLOWING FALLING LEAVES + GROUNDED MICRO CLUTTER + 3 PROPERLY SPACED BOWING ORGANIC SIKA DEER!
+    # Soft glowing drifting autumn maple leaves
     leaf_mats = [mat_maple_r, mat_maple_o, mat_maple_g]
     lf_rng = random.Random(505)
     for i in range(32):
@@ -268,86 +277,65 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
             leaf.keyframe_insert("location", frame=f)
             leaf.keyframe_insert("rotation_euler", frame=f)
 
-    tmpl_lf1 = create_mesh_box("TmplGroundLeafR", (0.15, 0.13, 0.018), loc=(0, 0, -50), mat=mat_leaf_gr, col=col_clut, bevel=0.0)
-    tmpl_lf2 = create_mesh_box("TmplGroundLeafO", (0.14, 0.12, 0.018), loc=(0, 0, -50), mat=mat_leaf_go, col=col_clut, bevel=0.0)
-    tmpl_st = create_mesh_ellipsoid("TmplParkStone", (0.16, 0.13, 0.07), subdiv=1, loc=(0, 0, -50), mat=mat_gravel, col=col_clut)
-    scatter_micro_clutter(
-        "NaraEdgeClutter", [tmpl_lf1, tmpl_lf2, tmpl_st], lawn,
-        cluster_centers=[(-2.8, -3.0), (2.8, -1.2), (-2.9, 4.8), (2.9, 5.6), (-2.2, -7.2), (2.2, -7.2)],
-        per_cluster=10, cluster_radius=1.15, path_exclusion_fn=lambda x, y: abs(x) < 1.95, col=col_clut, seed=55, embed=0.01,
-    )
-
-    # --- PHYSICAL INTERACTION #4: 3 SUBDIVIDED ORGANIC SIKA DEER (>= 1.55m APART, >= 1.90m FROM RAKA -> ZERO FACE COLLISION!) ---
+    # 4) INTERACTION #4: REAL RIGGED & ANIMATED GLB DEER & STAG (apply_cel_shade=True)!
+    # GLB Deer front is -Y -> rot_z = -90° faces LEFT (-X) directly toward Raka (-1.20, 2.00)!
+    # Spaced >= 1.60m apart from each other & >= 1.85m from Raka (ZERO clipping, ZERO face collision!)
     hero_deer_specs = [
-        ("HeroDeer_Leader", (0.72, 1.98, 0.0), math.radians( 92), 0, True),   # 1.92m from Raka (-1.20)! Bows deeply DOWN -> steps in to nibble!
-        ("HeroDeer_Upper",  (1.72, 3.25, 0.0), math.radians(118), 2, False),  # 1.62m from Leader!
-        ("HeroDeer_Lower",  (1.85, 0.72, 0.0), math.radians( 74), 4, False),  # 1.69m from Leader!
+        ("HeroDeer_Leader", "deer", (0.68, 1.98, 0.0), math.radians(-92),  1.38, 0, True),
+        ("HeroDeer_Upper",  "stag", (1.68, 3.25, 0.0), math.radians(-118), 1.54, 2, False),
+        ("HeroDeer_Lower",  "deer", (1.82, 0.72, 0.0), math.radians(-68),  1.32, 4, False),
     ]
-    for dname, dloc, drot, lag, is_leader in hero_deer_specs:
-        d_root, d_neck, d_head = build_organic_sika_deer(dname, dloc, drot, col=col_hero, is_hero=True)
-        # 2 Unmistakable Deep Polite Japanese Bows IN PLACE (f=1820..1876):
-        # Neck_Base (-76°) + Head (-34°) pitches neck & muzzle genuinely DOWNWARD (z ~ 0.78m, NEVER horizontal spear into face!)
-        bow_keys = [
-            (1820 + lag,   0.0,   0.0),
-            (1838 + lag, -74.0, -32.0),   # DEEP POLITE BOW 1 PEAK (muzzle dips cleanly downward!)
-            (1852 + lag, -78.0, -34.0),
-            (1862 + lag, -10.0,  -4.0),   # Lift head politely
-            (1874 + lag, -72.0, -30.0),   # DEEP POLITE BOW 2 PEAK!
-            (1884 + lag, -14.0,  -6.0),
-        ]
-        for f, n_pitch, h_pitch in bow_keys:
-            d_neck.rotation_euler = (math.radians(n_pitch), 0.0, 0.0)
-            d_head.rotation_euler = (math.radians(h_pitch), 0.0, 0.0)
-            d_neck.keyframe_insert("rotation_euler", frame=f)
-            d_head.keyframe_insert("rotation_euler", frame=f)
-
+    for dname, dkey, dloc, drot, dh, lag, is_leader in hero_deer_specs:
+        d_root, d_arm, d_acts = import_asset(
+            dkey, loc=dloc, rot_z=drot, target_height_m=dh,
+            col=col_hero, apply_cel_shade=True, name=dname, keep_armature=True,
+        )
+        # Seamless NLA animation sequence: Idle -> Polite Head-Low Bow IN PLACE (1822..1876) -> Eating/Nibbling (1876..1924)!
+        set_rig_action_sequence(d_arm, d_acts, [
+            (START_F, 1822 + lag, "Idle_Animal"),
+            (1822 + lag, 1876 + lag, "Idle_Headlow"),
+            (1876 + lag, 1926, "Eating" if is_leader else "Idle_2_Animal"),
+        ])
         if is_leader:
-            # Leader deer gently steps forward (1876 -> 1894) & reaches muzzle cleanly right onto Raka's outstretched Shika-Senbei (-0.52, 1.98, 1.14)!
+            # Leader steps gently forward (1876 -> 1894) to nibble Shika-Senbei right from Raka's outstretched hand (-0.50, 1.98)!
             d_root.location = dloc
             d_root.keyframe_insert("location", frame=START_F)
             d_root.keyframe_insert("location", frame=1876)
-            d_root.location = (0.48, 1.98, 0.0)   # Muzzle lands right at (-0.52, 1.98, 1.16) kissing cracker!
+            d_root.location = (0.20, 1.98, 0.0)
             d_root.keyframe_insert("location", frame=1894)
-            d_root.keyframe_insert("location", frame=1918)
-            for f, n_p, h_p in [(1894, -52.0, -14.0), (1902, -56.0, -22.0), (1910, -48.0, -10.0)]:
-                d_neck.rotation_euler = (math.radians(n_p), 0.0, 0.0)
-                d_head.rotation_euler = (math.radians(h_p), 0.0, 0.0)
-                d_neck.keyframe_insert("rotation_euler", frame=f)
-                d_head.keyframe_insert("rotation_euler", frame=f)
+            d_root.keyframe_insert("location", frame=1924)
 
         if dname != "HeroDeer_Upper":
             set_visibility_window(d_root, show_frame=START_F, hide_frame=1928)
 
-    # OUTRO COMEDY HERO: Cheeky Sika Deer sneaking in from right to playfully tug Raka's yellow jacket hem (1932..2115)!
-    cheeky_root, cheeky_neck, cheeky_head = build_organic_sika_deer("OutroCheekyDeer", (2.55, 2.06, 0.0), math.radians(90), col=col_hero, is_hero=True)
+    # OUTRO COMEDY HERO: Real Rigged GLB Stag walking in from right & cheekily nibbling Raka's yellow jacket hem (1932..2115)!
+    cheeky_root, cheeky_arm, cheeky_acts = import_asset(
+        "stag", loc=(2.45, 2.06, 0.0), rot_z=math.radians(-90),
+        target_height_m=1.48, col=col_hero, apply_cel_shade=True,
+        name="OutroCheekyDeer", keep_armature=True,
+    )
+    set_rig_action_sequence(cheeky_arm, cheeky_acts, [
+        (1932, 1990, "Walk_Animal"),
+        (1990, 2115, "Eating"),
+    ])
     set_visibility_window(cheeky_root, show_frame=1932)
-    for f, cx, cy, npitch, hpitch, nyaw in [
-        (1932, 2.55, 2.06,   0.0,   0.0,   0.0),
-        (1976, 1.05, 2.06, -34.0, -10.0,   0.0),
-        (1994, 0.92, 2.06, -54.0, -16.0,   0.0),   # Muzzle cleanly reaches right hem of Raka's yellow jacket (-0.12, z=1.08)!
-        (2010, 1.04, 2.06, -50.0, -14.0, -14.0),
-        (2026, 0.94, 2.06, -54.0, -16.0,   6.0),
-        (2044, 1.06, 2.06, -48.0, -14.0, -16.0),
-        (2115, 1.06, 2.06, -48.0, -14.0, -16.0),
-    ]:
+    for f, cx, cy in [(1932, 2.45, 2.06), (1990, 0.72, 2.06), (2044, 0.65, 2.06), (2115, 0.65, 2.06)]:
         cheeky_root.location = (cx, cy, 0.0)
         cheeky_root.keyframe_insert("location", frame=f)
-        cheeky_neck.rotation_euler = (math.radians(npitch), 0.0, math.radians(nyaw))
-        cheeky_head.rotation_euler = (math.radians(hpitch), 0.0, 0.0)
-        cheeky_neck.keyframe_insert("rotation_euler", frame=f)
-        cheeky_head.keyframe_insert("rotation_euler", frame=f)
 
-    # Background grazing herd of organic Sika Deer
-    for bi, (bx, by, br) in enumerate([(-3.9, -0.5, 0.45), (4.0, -0.6, -1.15), (-3.2, 8.2, 0.85), (3.6, 9.0, -0.75)]):
-        _, bg_n, bg_h = build_organic_sika_deer(f"HerdDeer_{bi}", (bx, by, 0.0), br, col=col_ctx, is_hero=False)
-        for f in (START_F, 1800, END_F):
-            graze = -42.0 if (f // 120 + bi) % 2 == 0 else -6.0
-            bg_n.rotation_euler = (math.radians(graze), 0, 0)
-            bg_h.rotation_euler = (math.radians(graze * 0.4), 0, 0)
-            bg_n.keyframe_insert("rotation_euler", frame=f)
-            bg_h.keyframe_insert("rotation_euler", frame=f)
+    # Background grazing herd of REAL GLB Sika Deer on park lawn (snapped to lawn via ray_cast!)
+    for bi, (bk, bx, by, br, bh) in enumerate([
+        ("deer", -3.9, -0.5, 0.45, 1.28), ("stag", 4.0, -0.6, -1.15, 1.44),
+        ("deer", -3.2,  8.2, 0.85, 1.30), ("deer", 3.6,  9.0, -0.75, 1.26),
+    ]):
+        _, bg_arm, bg_acts = import_asset(
+            bk, loc=(bx, by, 0.0), rot_z=br, target_height_m=bh,
+            col=col_ctx, apply_cel_shade=True, ground_obj=lawn, embed=0.01,
+            name=f"HerdGLBDeer_{bi}", keep_armature=True,
+        )
+        set_rig_action_sequence(bg_arm, bg_acts, [(START_F, END_F, "Eating" if bi % 2 == 0 else "Idle_Headlow")])
 
-    # 9:16 Safe-Area 2-Line Outro Title Plaque ("FAKTA GILA\nDUNIA!") popping cleanly at f=2030 (67.7s)!
+    # 9:16 Safe-Area 2-Line Outro Title Plaque ("FAKTA GILA\nDUNIA!")
     outro_plaque = make_safe_3d_plaque("OutroTitle", "FAKTA GILA\nDUNIA!", (0.0, 1.25, 2.52), "#1D192B", "#F4B41A", col_hero, max_width_m=1.42, border_hex="#F4B41A")
     animate_popup(outro_plaque, start_f=2030, dur_f=14, drop_z=0.95)
 
@@ -357,7 +345,7 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
     # 6) CONTINUOUS 3D CAMERA RIG
     cam_obj, _ = build_animated_camera(scene, CAMERA_KEYFRAMES, START_F, END_F)
 
-    # 7) UNIFORM 2.5D PYTHON CHARACTERS & PARK VISITOR NPCs!
+    # 7) UNIFORM 2.5D PYTHON CHARACTERS & PARK VISITOR NPCs
     lipsync = load_vo_lipsync(fps=30)
 
     def raka_state(f: int):
@@ -366,18 +354,15 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
         if f < 1782:
             return {"pos": (-1.20, 2.00, 0.0), "facing_yaw": -28.0, "animation": "free", "pelvis_y": math.sin(t * 3.2) * 2.4, "eyes": "starry", "mouth_open": mo, "right_hand_target": (76, 224, 36), "left_hand_target": (-58, 232, 36)}
         elif f < 1844:
-            # Extending right arm cleanly forward holding Shika-Senbei toward the 3 deer!
             return {"pos": (-1.20, 2.00, 0.0), "facing_yaw": 68.0, "animation": "free", "torso_lean_deg": 4.0, "eyes": "starry", "mouth_open": mo, "right_hand_target": (98, 214, 44), "left_hand_target": (-48, 274, 24)}
         elif f < 1882:
-            # SHOCKED & delighted bowing slightly back as the 3 deer bow politely in place!
             bow = max(0.0, math.sin(min(1.0, (f - 1844) / 36.0) * math.pi))
             return {"pos": (-1.20, 2.00, 0.0), "facing_yaw": 64.0, "animation": "free", "pelvis_y": bow * 12.0, "torso_lean_deg": bow * 18.0, "head_tilt_deg": bow * 14.0, "eyes": "shocked", "sweat_drop": True, "mouth_open": mo, "right_hand_target": (92, 224, 42), "left_hand_target": (-44, 266, 32)}
         elif f < 1916:
-            # Holding cracker steadily out with huge smile as Leader Deer nibbles from his hand!
             return {"pos": (-1.20, 2.00, 0.0), "facing_yaw": 66.0, "animation": "free", "pelvis_y": math.sin(t * 3.0) * 2.0, "torso_lean_deg": 5.0, "eyes": "happy", "mouth_open": mo, "right_hand_target": (102, 218, 44), "left_hand_target": (-48, 274, 24)}
         elif f < 2048:
             u = min(1.0, (f - 1916) / 40.0)
-            rx = -1.20 + u * 0.68   # Smooth glide to (-0.52, 2.00) for clean outro!
+            rx = -1.20 + u * 0.68
             tug = math.sin(max(0.0, f - 1995) * 0.36) * 4.0 if f > 1995 else 0.0
             return {"pos": (rx, 2.00, 0.0), "facing_yaw": 0.0, "animation": "free", "pelvis_y": math.sin(t * 3.0) * 2.4, "torso_lean_deg": tug, "eyes": "happy", "mouth_open": mo, "right_hand_target": (84, 206, 36), "left_hand_target": (-54, 272, 26)}
         return {"pos": (-0.52, 2.00, 0.0), "facing_yaw": 0.0, "animation": "static", "torso_lean_deg": 4.0, "eyes": "happy", "mouth": "happy_open", "right_hand_target": (88, 186, 38), "left_hand_target": (-52, 268, 26)}

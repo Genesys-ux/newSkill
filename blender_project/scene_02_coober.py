@@ -1,15 +1,13 @@
 """
-scene_02_coober.py (v3 Studio Overhaul) — Location 2: Coober Pedy, Australia Selatan
+scene_02_coober.py (v4 Real GLB Asset Integration) — Coober Pedy, Australia Selatan
 Frames 512..862 (17.07s .. 28.73s @ 30fps)
-Revisions Applied:
-  - Smooth painterly terracotta sandstone cave & earth crust (ZERO WaveTexture zebra stripes!)
-  - CLOSED cutaway bottom with deep solid subterranean bedrock earth skirt (ZERO blank orange void at 00:24!)
-  - Light-Path Desert Noon Sky + Low 22° Sun + Deep Cel Shadows + Warm Tungsten Interior + AO Contact Shadows!
-  - Thin GP Line Art (`hero=3`, `ctx=1`) + text excluded from Line Art (crisp readable "COOBER PEDY / DANGER: OPEN SHAFTS" & "OPAL CAFE" menu!)
-  - INTERACTION #1 VERIFIED (00:24-00:26): Raka stands facing the bar counter right across from Jack; Frosty Iced Coffee Glass uses real
-    Blender `CHILD_OF` constraints (JackPushHand_Ref -> release at f=774 -> smooth Ease-Out slide across counter -> RakaCatchHand_Ref catches & lifts at f=803)!
-  - Uniform 2.5D Python Cafe Patron NPCs (`NPC_Coober_1`, `NPC_Coober_2`) relaxing on vintage lounge sofa!
-  - Strictly hidden pre-popup opals (ZERO floating black dots under cave ceiling!)
+Real GLB Catalog Assets Integrated (apply_cel_shade=True):
+  - `pickup_truck`: Dusty outback opal miner pickup truck parked on red desert surface!
+  - `dead_tree`, `dead_tree_2`, `dead_tree_3`: Instanced arid Australian dead trees snapped onto desert dunes!
+  - `rock_medium`, `rock_medium_2`, `rock_medium_3`: Instanced terracotta red outback boulders & canyon outcrops!
+  - `pebble_round`, `pebble_square`, `grass_wispy`, `tall_grass`: Instanced spinifex grass & stone micro-clutter on desert & cave edges!
+  - `cone`, `box`, `power_box`, `rock_band_poster`: Safety cones near open mine shafts, wooden crates, generator & vintage dugout wall poster!
+  - Keeps verified INTERACTION #1 (`CHILD_OF` constraints on Frosty Iced Coffee Glass sliding from Jack -> Raka) + deep bedrock floor closure!
 """
 
 import math
@@ -23,10 +21,11 @@ from style_engine import (
     reset_scene, configure_render, ensure_collection, make_toon_material,
     setup_painterly_world, setup_grease_pencil_line_art,
     create_mesh_box, create_mesh_cylinder, create_mesh_ellipsoid, create_displaced_terrain,
-    make_safe_3d_plaque, scatter_micro_clutter, set_visibility_window,
+    make_safe_3d_plaque, set_visibility_window,
     animate_popup, animate_assembly, animate_procedural_wave,
     build_animated_camera,
 )
+from asset_loader import import_asset, scatter_asset_instances
 from char_bridge import (
     load_vo_lipsync, render_character_frames_for_scene, create_character_billboard_in_blender,
 )
@@ -43,18 +42,14 @@ CAMERA_KEYFRAMES = [
     (512, (0.2,  -5.4,  2.35), (0.0,  0.5, 1.85), 26.0, "snap"),
     (590, (-0.7, -5.0,  2.42), (-0.8, 0.3, 1.95), 29.0, "overshoot"),
     (676, (2.6, -10.4,  3.65), (0.3,  1.4, 1.35), 23.0, "expo"),
-    # Dramatic cutaway dive cleanly framed onto bar counter + vaulted cave (ZERO empty orange bottom!)
     (742, (-0.1, -6.2, -3.45), (0.0,  0.85, -3.72), 26.0, "expo"),
-    # Intimate warm bar-interaction two-shot: Raka (left facing counter) + sliding glass + Jack (right behind bar)!
     (792, (-0.35, -3.95, -3.55), (0.05, 1.05, -3.92), 29.0, "expo"),
     (826, (-0.55, -3.65, -3.52), (-0.05, 1.05, -3.88), 30.0, "overshoot"),
-    # Snappy upward whip following Jack's glowing rainbow opal into Thimphu!
     (862, (0.45, -2.5, -2.55), (0.65, 0.3, -2.4), 32.0, "snap"),
 ]
 
 
 def _build_vaulted_cave_shell(name, floor_z, mat_wall, col):
-    """Smooth organic arched sandstone dugout cave shell (NO flat cube, NO zebra stripes!)."""
     bm = bmesh.new()
     segs_arc = 16
     segs_y = 10
@@ -110,7 +105,6 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
     col_fx = ensure_collection("05_FX_Living")
     col_chars = ensure_collection("06_Characters")
 
-    # Light-Path Scorching Desert Noon Sky + Low 22° Sun for crisp surface shadows!
     setup_painterly_world(
         scene,
         zenith_hex="#4C8EC9",
@@ -119,7 +113,7 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
         cloud_hex="#FFF1D6",
         sun_hex="#FFEDB2",
         sun_energy=4.8,
-        sun_rot_deg=(67, -14, 30),   # 23° low dramatic sun angle!
+        sun_rot_deg=(67, -14, 30),
         fill_hex="#C68964",
         fill_energy=0.32,
         ambient_hex="#8E6856",
@@ -134,7 +128,6 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
 
     mat_red_earth = make_toon_material("RedOutbackEarth", "#C6522C", tex_type="stone", tex_scale=2.6, tex_contrast=0.18, shadow_factor=0.30, shadow_blue=0.38, ao_strength=0.36)
     mat_spoil = make_toon_material("MullockHeapPale", "#E6D0B4", tex_type="sandstone", tex_scale=2.2, tex_contrast=0.14, shadow_factor=0.36)
-    # Smooth warm painterly terracotta dugout sandstone (ZERO zebra WaveTexture!)
     mat_sandstone = make_toon_material("DugoutSandstone", "#C98052", tex_type="sandstone", tex_scale=2.2, tex_contrast=0.14, shadow_factor=0.32, shadow_blue=0.36, ao_strength=0.38)
     mat_slab_cut = make_toon_material("CutawayStrata", "#8F3D22", tex_type="sandstone", tex_scale=2.0, tex_contrast=0.14, shadow_factor=0.28, shadow_blue=0.36)
     mat_bedrock = make_toon_material("SubterraneanBedrock", "#5C2A1A", tex_type="stone", tex_scale=2.2, tex_contrast=0.15, shadow_factor=0.25, shadow_blue=0.45)
@@ -151,13 +144,12 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
     mat_tungsten = make_toon_material("WarmTungstenBulb", "#FFC564", emit_strength=4.2)
     mat_opal_c = make_toon_material("NeonOpalCyan", "#28F5D4", emit_strength=3.4)
     mat_opal_m = make_toon_material("NeonOpalViolet", "#A855F7", emit_strength=3.2)
-    mat_shrub = make_toon_material("DrySpinifex", "#9A8446", tex_type="foliage", tex_scale=3.0)
     mat_glass = make_toon_material("IcedCoffeeGlass", "#D2F4FF", emit_strength=0.55, alpha=0.52)
     mat_coffee = make_toon_material("IcedCoffeeLiquid", "#4A2614", tex_type="painted", highlight_boost=0.28)
     mat_straw = make_toon_material("CoffeeStraw", "#FF5A36", tex_type="painted")
     mat_dark = make_toon_material("DarkIronInk", "#221D26", tex_type="metal")
 
-    # 1) UNDULATING RED DESERT + VAULTED DUGOUT + SOLID BEDROCK CLOSURE (ZERO BLANK ORANGE BOTTOM!)
+    # 1) UNDULATING RED DESERT + VAULTED DUGOUT + SOLID BEDROCK CLOSURE
     cafe_floor_z = -5.4
 
     def _desert_h(x, y):
@@ -166,7 +158,6 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
     surf = create_displaced_terrain("OutbackSurface", 90.0, 56.0, subdiv=40, height_fn=_desert_h, mat=mat_red_earth, col=col_env)
     surf.location = (0.0, 27.0, 0.0)
 
-    # Top cutaway strata slab + side earth walls + DEEP SOLID BEDROCK SKIRT sealing 100% of frame below cafe floor!
     create_mesh_box("CutawayTopSlab", (22.0, 8.2, 1.38), loc=(0.0, 2.7, -1.38), mat=mat_slab_cut, col=col_env, bevel=0.06)
     create_mesh_box("CutawaySideEarthL", (7.0, 9.0, 7.0), loc=(-8.4, 2.5, cafe_floor_z - 0.5), mat=mat_slab_cut, col=col_env, bevel=0.06)
     create_mesh_box("CutawaySideEarthR", (7.0, 9.0, 7.0), loc=( 8.4, 2.5, cafe_floor_z - 0.5), mat=mat_slab_cut, col=col_env, bevel=0.06)
@@ -175,7 +166,7 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
     _build_vaulted_cave_shell("VaultedDugoutCave", cafe_floor_z, mat_sandstone, col_env)
     cafe_floor = create_mesh_box("CafeFloor", (12.4, 13.0, 0.35), loc=(0.0, 0.8, cafe_floor_z - 0.35), mat=mat_floor_wood, col=col_env, bevel=0.04)
 
-    # Warm Tungsten Industrial Cage Pendant Lights casting rich warm highlights & shadows inside dugout!
+    # Warm Tungsten Pendant Lights
     for idx, lx in enumerate((-2.3, 0.1, 2.5)):
         ld = bpy.data.lights.new(f"TungstenCafeLight_{idx}", type="POINT")
         ld.energy = 380.0
@@ -188,7 +179,7 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
         create_mesh_cylinder(f"LampShade_{idx}", 0.28, 0.22, segments=12, loc=(lx, 1.15, -2.35), mat=mat_rust, col=col_ctx, radius_top=0.10)
         create_mesh_ellipsoid(f"LampBulb_{idx}", (0.10, 0.10, 0.12), subdiv=1, loc=(lx, 1.15, -2.48), mat=mat_tungsten, col=col_fx)
 
-    # 2) SURFACE HERO PROPS: 45°C Thermometer + Crisp Warning Sign + Mechanical Opal Rig!
+    # 2) SURFACE HERO & STORYTELLING PROPS (REAL GLB ASSETS + 45°C THERMOMETER + WARNING SIGN!)
     thermo_grp = bpy.data.objects.new("Thermometer45C", None)
     thermo_grp.location = (-1.85, 0.35, 0.12)
     col_hero.objects.link(thermo_grp)
@@ -207,6 +198,29 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
     create_mesh_cylinder("WarnPostR", 0.055, 1.85, segments=8, loc=(2.25, -0.25, 0.0), mat=mat_rust, col=col_hero)
     make_safe_3d_plaque("CooberWarnSign", "COOBER PEDY\nDANGER:\nOPEN SHAFTS", (1.70, -0.16, 1.38), "#F4C21D", "#1E161E", col_hero, max_width_m=1.45, border_hex="#1E161E", rot_z=math.radians(-10))
 
+    # REAL GLB Miner Pickup Truck, Safety Cones, Generator & Outback Dead Trees snapped cleanly to desert surface!
+    import_asset("pickup_truck", loc=(-4.6, 5.2, 0.0), rot_z=math.radians(-38), target_height_m=1.85, col=col_ctx, apply_cel_shade=True, tint_hex="#B85630", tint_strength=0.25, ground_obj=surf, embed=0.02, name="OutbackMinerPickup")
+    import_asset("power_box", loc=(1.6, 2.2, 0.0), rot_z=math.radians(-15), target_height_m=1.20, col=col_ctx, apply_cel_shade=True, ground_obj=surf, embed=0.02, name="MinePowerGen")
+    for ci, (cx, cy) in enumerate([(0.85, 0.15), (2.45, 0.25)]):
+        import_asset("cone", loc=(cx, cy, 0.0), rot_z=0.0, target_height_m=0.68, col=col_ctx, apply_cel_shade=True, ground_obj=surf, embed=0.01, name=f"ShaftCone_{ci}")
+
+    # Instanced Real GLB Arid Outback Dead Trees & Red Canyon Boulders (random Z + 0.85..1.15 scale!)
+    scatter_asset_instances(
+        ["dead_tree", "dead_tree_2", "dead_tree_3"], surf,
+        cluster_centers=[(-6.5, 8.5), (6.8, 7.2), (-3.0, 14.5), (5.2, 16.0)],
+        per_cluster=2, cluster_radius=2.6, scale_range=(0.85, 1.15), target_height_m=3.8,
+        col=col_ctx, apply_cel_shade=True, tint_hex="#7A5238", tint_strength=0.30,
+        seed=201, embed=0.06, name_prefix="OutbackDeadTree",
+    )
+    scatter_asset_instances(
+        ["rock_medium", "rock_medium_2", "rock_medium_3"], surf,
+        cluster_centers=[(-5.2, 2.4), (5.8, 2.2), (-2.2, 9.0), (4.5, 10.5), (0.0, 15.5)],
+        per_cluster=3, cluster_radius=2.5, scale_range=(0.85, 1.15), target_height_m=1.35,
+        col=col_ctx, apply_cel_shade=True, tint_hex="#C45630", tint_strength=0.62,
+        seed=202, embed=0.14, name_prefix="OutbackBoulder",
+    )
+
+    # Mechanical Opal Mining Blower/Headframe Rig
     rig_parts = [
         create_mesh_box("RigChassis", (2.2, 1.25, 0.65), loc=(2.9, 3.4, 0.30), mat=mat_rust, col=col_hero, bevel=0.06),
         create_mesh_cylinder("RigBlowerDrum", 0.56, 1.45, segments=14, loc=(2.4, 3.4, 0.98), rot=(0, math.radians(90), 0), mat=mat_rust, col=col_hero),
@@ -224,15 +238,18 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
         create_mesh_cylinder(f"AirVentCollar_{idx}", 0.21, 0.12, segments=12, loc=(vx, vy, 0.42), mat=mat_metal_cap, col=col_ctx)
         create_mesh_cylinder(f"AirVentCowl_{idx}", 0.29, 0.18, segments=12, loc=(vx, vy, 0.35 + vh), mat=mat_metal_cap, col=col_ctx, radius_top=0.06)
 
-    # 3) UNDERGROUND DUGOUT CAFE — INTERACTION #1: BAR COUNTER + CHILD_OF ICED COFFEE GLASS SLIDE!
+    # 3) UNDERGROUND DUGOUT CAFE — VERIFIED INTERACTION #1 (CHILD_OF ICED COFFEE GLASS SLIDE!)
     create_mesh_box("BarCounterBase", (4.1, 0.88, 1.05), loc=(0.45, 1.12, cafe_floor_z), mat=mat_wood_bar, col=col_hero, bevel=0.05)
     create_mesh_box("BarCounterTop", (4.35, 1.08, 0.14), loc=(0.45, 1.12, cafe_floor_z + 1.05), mat=mat_bar_top, col=col_hero, bevel=0.03)
-    # Decorative vertical wood paneling ribs + brass footrest rail on front of bar counter!
     for rx in (-1.3, -0.7, -0.1, 0.5, 1.1, 1.7, 2.2):
         create_mesh_box(f"BarPanelRib_{rx}", (0.07, 0.05, 0.94), loc=(rx, 0.66, cafe_floor_z + 0.06), mat=mat_dark, col=col_ctx, bevel=0.01)
     create_mesh_cylinder("BarFootRail", 0.035, 4.0, segments=10, loc=(0.45, 0.54, cafe_floor_z + 0.22), rot=(0, math.radians(90), 0), mat=mat_chrome, col=col_ctx, pivot_bottom=False)
 
-    # Detailed Chrome Espresso Machine on right end of bar counter
+    # Real GLB Vintage Wall Poster (`rock_band_poster`) & Wooden Supply Crates (`box`) inside the dugout cafe!
+    import_asset("rock_band_poster", loc=(-2.75, 4.92, cafe_floor_z + 1.85), rot_z=0.0, target_height_m=1.15, col=col_ctx, apply_cel_shade=True, name="DugoutWallPoster")
+    import_asset("box", loc=(3.65, 2.35, cafe_floor_z), rot_z=math.radians(-18), target_height_m=0.62, col=col_ctx, apply_cel_shade=True, ground_obj=cafe_floor, embed=0.0, name="CafeSupplyCrate1")
+    import_asset("box", loc=(3.75, 1.60, cafe_floor_z), rot_z=math.radians(12), target_height_m=0.52, col=col_ctx, apply_cel_shade=True, ground_obj=cafe_floor, embed=0.0, name="CafeSupplyCrate2")
+
     esp_z = cafe_floor_z + 1.19
     esp_parts = [
         create_mesh_box("EspressoBody", (0.82, 0.54, 0.58), loc=(1.95, 1.12, esp_z), mat=mat_chrome, col=col_hero, bevel=0.05),
@@ -242,22 +259,19 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
     ]
     animate_assembly(esp_parts, start_f=CUES["rumah_kafe"] - 18, dur_f=16, stagger_f=2)
 
-    # --- PHYSICAL INTERACTION #1: CHILD OF CONSTRAINT ON ICED COFFEE GLASS ---
-    # 1) Jack's Pushing Hand Empty (`f=740..774`): pushes glass across counter from (0.72 -> 0.42, 0.98, esp_z)
+    # PHYSICAL INTERACTION #1: CHILD_OF CONSTRAINTS ON FROSTY ICED COFFEE GLASS
     jack_hand_ref = bpy.data.objects.new("JackPushHand_Ref", None)
     col_fx.objects.link(jack_hand_ref)
     for f, loc_j in [(720, (0.78, 1.18, esp_z)), (756, (0.74, 1.12, esp_z)), (774, (0.40, 1.00, esp_z)), (790, (0.48, 1.18, esp_z))]:
         jack_hand_ref.location = loc_j
         jack_hand_ref.keyframe_insert("location", frame=f)
 
-    # 2) Raka's Catching Hand Empty (`f=802..834`): stationed right at arrival point (-0.64, 0.86, esp_z) -> catches & lifts!
     raka_hand_ref = bpy.data.objects.new("RakaCatchHand_Ref", None)
     col_fx.objects.link(raka_hand_ref)
     for f, loc_r in [(720, (-0.64, 0.86, esp_z)), (802, (-0.64, 0.86, esp_z)), (818, (-0.70, 0.72, esp_z + 0.18)), (840, (-0.70, 0.72, esp_z + 0.16))]:
         raka_hand_ref.location = loc_r
         raka_hand_ref.keyframe_insert("location", frame=f)
 
-    # 3) Detailed Frosty Iced Coffee Glass Assembly (Glass + Dark Coffee + Ice + Bright Orange Straw!)
     iced_glass = bpy.data.objects.new("IcedCoffeeGlass", None)
     col_hero.objects.link(iced_glass)
     create_mesh_cylinder("IcedGlassCup", 0.088, 0.27, segments=14, loc=(0, 0, 0), mat=mat_glass, col=col_hero, radius_top=0.112).parent = iced_glass
@@ -265,7 +279,6 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
     create_mesh_box("IcedCube1", (0.055, 0.055, 0.055), loc=(-0.02, 0.01, 0.19), rot=(0.4, 0.3, 0.5), mat=mat_thermo_w, col=col_fx, bevel=0.01).parent = iced_glass
     create_mesh_cylinder("IcedStraw", 0.014, 0.34, segments=8, loc=(0.03, 0.0, 0.06), rot=(0, math.radians(16), 0), mat=mat_straw, col=col_hero).parent = iced_glass
 
-    # Attach BOTH real CHILD_OF constraints with Identity inverse_matrix for exact 0-offset handoff!
     con_j = iced_glass.constraints.new("CHILD_OF")
     con_j.name = "ChildOf_JackHand"
     con_j.target = jack_hand_ref
@@ -276,14 +289,12 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
     con_r.target = raka_hand_ref
     con_r.inverse_matrix = Matrix.Identity(4)
 
-    # Keyframe Phase A (f=720..773: child of Jack), Phase B (f=774..802: free Ease-Out slide), Phase C (f=803..862: child of Raka)!
     iced_glass.location = (0.0, 0.0, 0.0)
     iced_glass.keyframe_insert("location", frame=720)
     iced_glass.keyframe_insert("location", frame=773)
     con_j.influence = 1.0; con_j.keyframe_insert("influence", frame=720); con_j.keyframe_insert("influence", frame=773)
     con_r.influence = 0.0; con_r.keyframe_insert("influence", frame=720); con_r.keyframe_insert("influence", frame=802)
 
-    # Release Jack ChildOf at f=774 & smoothly slide with Ease-Out across bar top to (-0.64, 0.86, esp_z) at f=802!
     con_j.influence = 0.0; con_j.keyframe_insert("influence", frame=774)
     p0 = (0.40, 1.00, esp_z)
     p1 = (-0.64, 0.86, esp_z)
@@ -293,13 +304,11 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
         iced_glass.location = (p0[0] + (p1[0] - p0[0]) * w, p0[1] + (p1[1] - p0[1]) * w, esp_z)
         iced_glass.keyframe_insert("location", frame=f)
 
-    # Engage Raka ChildOf at f=803 right as glass lands in Raka's hand!
     con_r.influence = 1.0; con_r.keyframe_insert("influence", frame=803); con_r.keyframe_insert("influence", frame=END_F)
     iced_glass.location = (0.0, 0.0, 0.0)
     iced_glass.keyframe_insert("location", frame=803)
     iced_glass.keyframe_insert("location", frame=END_F)
     _set_constant_fcurves(iced_glass, "influence")
-    # Make only the two handoff location transitions (773->774 and 802->803) CONSTANT so zero interpolation glitch!
     if iced_glass.animation_data and iced_glass.animation_data.action:
         for fc in iced_glass.animation_data.action.fcurves:
             if fc.data_path == "location":
@@ -307,9 +316,7 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
                     if int(round(kp.co.x)) in (773, 802):
                         kp.interpolation = "CONSTANT"
 
-    # Rich Multi-Tiered Back Shelf (NOT a plain brown box!) + Menu Chalkboard + Stocked Bottles/Mugs/Opals!
     make_safe_3d_plaque("OpalCafeMenu", "OPAL CAFE\nICED COFFEE\nESPRESSO", (-0.85, 4.95, cafe_floor_z + 2.42), "#22262E", "#FFE596", col_ctx, max_width_m=1.45, border_hex="#8C5A34")
-    # Modular timber back shelving unit with 3 open shelves & side pillars
     for sx in (0.75, 2.05, 3.35):
         create_mesh_box(f"ShelfSide_{sx}", (0.12, 0.52, 2.45), loc=(sx, 4.85, cafe_floor_z), mat=mat_wood_bar, col=col_ctx, bevel=0.02)
     for sz in (0.80, 1.48, 2.18):
@@ -323,13 +330,11 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
         opal_gems.append(gem)
     animate_procedural_wave(opal_gems, start_f=CUES["tambang_opal"] - 14, stagger_f=2, dur_f=12, drop_z=0.35)
 
-    # Bar stools neatly on RIGHT side (x=+0.55, +1.35, +2.05 -> 1.4m clear of Raka standing at x=-0.92!)
     for sx in (0.55, 1.35, 2.05):
         create_mesh_cylinder(f"BarStoolLeg_{sx}", 0.045, 0.72, segments=8, loc=(sx, 0.25, cafe_floor_z), mat=mat_dark, col=col_ctx)
         create_mesh_cylinder(f"BarStoolBase_{sx}", 0.20, 0.05, segments=10, loc=(sx, 0.25, cafe_floor_z), mat=mat_dark, col=col_ctx)
         create_mesh_cylinder(f"BarStoolSeat_{sx}", 0.24, 0.11, segments=12, loc=(sx, 0.25, cafe_floor_z + 0.72), mat=mat_leather, col=col_ctx)
 
-    # Cozy Side Lounge: Vintage Leather Sofa + Round Table + Coffee Cups (for Uniform 2.5D Python Patrons!)
     create_mesh_box("VintageSofaSeat", (2.3, 0.94, 0.50), loc=(-3.25, 3.1, cafe_floor_z), rot=(0, 0, math.radians(24)), mat=mat_leather, col=col_ctx, bevel=0.14)
     create_mesh_box("VintageSofaBack", (2.3, 0.32, 0.95), loc=(-3.50, 3.45, cafe_floor_z + 0.25), rot=(0, 0, math.radians(24)), mat=mat_leather, col=col_ctx, bevel=0.12)
     create_mesh_cylinder("SideTableTop", 0.54, 0.08, segments=14, loc=(-2.55, 2.00, cafe_floor_z + 0.68), mat=mat_bar_top, col=col_ctx)
@@ -337,22 +342,22 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
     create_mesh_cylinder("TableCup1", 0.06, 0.14, segments=8, loc=(-2.65, 1.95, cafe_floor_z + 0.76), mat=mat_thermo_w, col=col_ctx)
     create_mesh_cylinder("TableCup2", 0.06, 0.14, segments=8, loc=(-2.42, 2.08, cafe_floor_z + 0.76), mat=mat_rust, col=col_ctx)
 
-    # 4) MICRO CLUTTER (grounded along surface vents/rocks & dugout wall edges!)
-    tmpl_stone = create_mesh_ellipsoid("TmplOutbackRock", (0.28, 0.24, 0.15), subdiv=1, loc=(0, 0, -50), mat=mat_red_earth, col=col_clut)
-    tmpl_bush = create_mesh_ellipsoid("TmplSpinifex", (0.34, 0.34, 0.22), subdiv=2, loc=(0, 0, -50), mat=mat_shrub, col=col_clut)
-    scatter_micro_clutter(
-        "DesertClutter", [tmpl_stone, tmpl_bush], surf,
-        cluster_centers=[(-4.5, 1.8), (-2.0, 4.8), (3.8, 4.6), (5.5, 1.6), (-5.5, 6.2), (1.7, -0.1)],
-        per_cluster=9, cluster_radius=2.0, col=col_clut, seed=22, embed=0.04,
+    # 4) INSTANCED REAL GLB MICRO CLUTTER (Spinifex grass + sandstone pebbles snapped via ray_cast!)
+    scatter_asset_instances(
+        ["grass_wispy", "tall_grass"], surf,
+        cluster_centers=[(-4.5, 1.8), (-2.0, 4.8), (3.8, 4.6), (5.5, 1.6), (-5.5, 6.2)],
+        per_cluster=5, cluster_radius=2.0, scale_range=(0.85, 1.15), target_height_m=0.44,
+        col=col_clut, apply_cel_shade=True, tint_hex="#B59848", tint_strength=0.65,
+        seed=22, embed=0.04, name_prefix="Spinifex",
     )
-    tmpl_peb = create_mesh_ellipsoid("TmplSandPebble", (0.14, 0.12, 0.07), subdiv=1, loc=(0, 0, -50), mat=mat_sandstone, col=col_clut)
-    scatter_micro_clutter(
-        "CafeWallPebbles", [tmpl_peb], cafe_floor,
+    scatter_asset_instances(
+        ["pebble_round", "pebble_square"], cafe_floor,
         cluster_centers=[(-4.4, 1.5), (-4.0, 4.4), (4.2, 2.2), (4.0, 4.2)],
-        per_cluster=9, cluster_radius=0.85, path_exclusion_fn=lambda x, y: abs(x) < 2.6, col=col_clut, seed=23, embed=0.01,
+        per_cluster=5, cluster_radius=0.85, scale_range=(0.85, 1.15), target_height_m=0.09,
+        col=col_clut, apply_cel_shade=True, tint_hex="#C98052", tint_strength=0.55,
+        path_exclusion_fn=lambda x, y: abs(x) < 2.6, seed=23, embed=0.01, name_prefix="CafeStone",
     )
 
-    # Match-Cut Glowing Rainbow Opal (STRICTLY HIDDEN until f=836 -> ZERO floating dots on cave ceiling!)
     toss_opal = create_mesh_ellipsoid("HeroTossedOpal", (0.16, 0.14, 0.18), subdiv=1, loc=(0.65, 1.1, cafe_floor_z + 1.35), mat=mat_opal_c, col=col_fx)
     set_visibility_window(toss_opal, show_frame=836)
     toss_opal.location = (0.65, 1.0, cafe_floor_z + 1.45); toss_opal.scale = (0.2, 0.2, 0.2)
@@ -366,50 +371,26 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
     # 6) CONTINUOUS 3D CAMERA RIG
     cam_obj, _ = build_animated_camera(scene, CAMERA_KEYFRAMES, START_F, END_F)
 
-    # 7) UNIFORM 2.5D PYTHON CHARACTERS & CAFE PATRON NPCs!
+    # 7) UNIFORM 2.5D PYTHON CHARACTERS & CAFE PATRON NPCs
     lipsync = load_vo_lipsync(fps=30)
 
     def raka_state(f: int):
         t = f / 30.0
         mo = lipsync[f] if f < len(lipsync) else 0.0
         if f < 796:
-            # Standing right in front of bar counter facing Jack & anticipating sliding iced coffee!
-            return {
-                "pos": (-0.92, 0.52, cafe_floor_z), "facing_yaw": 62.0, "animation": "free",
-                "torso_lean_deg": 5.0, "sweat_drop": f < 776, "eyes": "starry", "mouth_open": mo,
-                "right_hand_target": (84, 224, 40), "left_hand_target": (-44, 265, 28),
-            }
-        # Catching & happily lifting frosty iced coffee glass right at f=803!
+            return {"pos": (-0.92, 0.52, cafe_floor_z), "facing_yaw": 62.0, "animation": "free", "torso_lean_deg": 5.0, "sweat_drop": f < 776, "eyes": "starry", "mouth_open": mo, "right_hand_target": (84, 224, 40), "left_hand_target": (-44, 265, 28)}
         lift = min(1.0, max(0.0, (f - 802) / 16.0))
-        return {
-            "pos": (-0.92, 0.52, cafe_floor_z), "facing_yaw": 54.0, "animation": "free",
-            "pelvis_y": math.sin(t * 2.8) * 2.5, "head_tilt_deg": -4.0, "sweat_drop": False,
-            "eyes": "happy", "mouth_open": mo,
-            "right_hand_target": (86 - lift * 10, 222 - lift * 24, 44), "left_hand_target": (-48, 276, 24),
-        }
+        return {"pos": (-0.92, 0.52, cafe_floor_z), "facing_yaw": 54.0, "animation": "free", "pelvis_y": math.sin(t * 2.8) * 2.5, "head_tilt_deg": -4.0, "sweat_drop": False, "eyes": "happy", "mouth_open": mo, "right_hand_target": (86 - lift * 10, 222 - lift * 24, 44), "left_hand_target": (-48, 276, 24)}
 
     def jack_state(f: int):
         t = f / 30.0
         if f < 778:
-            # Pushing frosty iced coffee glass cleanly across bar counter toward Raka!
             push = min(1.0, max(0.0, (f - 756) / 18.0))
-            return {
-                "pos": (0.95, 1.80, cafe_floor_z), "facing_yaw": -46.0, "animation": "free",
-                "pelvis_y": math.sin(t * 2.4) * 2.0, "torso_lean_deg": 4.0 + push * 6.0,
-                "right_hand_target": (76 - push * 58, 232, 42), "left_hand_target": (-46, 278, 24), "eyes": "happy",
-            }
+            return {"pos": (0.95, 1.80, cafe_floor_z), "facing_yaw": -46.0, "animation": "free", "pelvis_y": math.sin(t * 2.4) * 2.0, "torso_lean_deg": 4.0 + push * 6.0, "right_hand_target": (76 - push * 58, 232, 42), "left_hand_target": (-46, 278, 24), "eyes": "happy"}
         elif f < 832:
-            return {
-                "pos": (0.95, 1.80, cafe_floor_z), "facing_yaw": -40.0, "animation": "free",
-                "pelvis_y": math.sin(t * 2.5) * 2.5,
-                "right_hand_target": (46, 236, 38), "left_hand_target": (-46, 278, 24), "eyes": "happy",
-            }
+            return {"pos": (0.95, 1.80, cafe_floor_z), "facing_yaw": -40.0, "animation": "free", "pelvis_y": math.sin(t * 2.5) * 2.5, "right_hand_target": (46, 236, 38), "left_hand_target": (-46, 278, 24), "eyes": "happy"}
         u = min(1.0, (f - 832) / 22.0)
-        return {
-            "pos": (0.95, 1.80, cafe_floor_z), "facing_yaw": -14.0, "animation": "free",
-            "pelvis_y": -u * 8.0, "head_tilt_deg": -10.0 * u,
-            "right_hand_target": (84, 224 - u * 62, 40), "left_hand_target": (-48, 282, 24), "eyes": "happy",
-        }
+        return {"pos": (0.95, 1.80, cafe_floor_z), "facing_yaw": -14.0, "animation": "free", "pelvis_y": -u * 8.0, "head_tilt_deg": -10.0 * u, "right_hand_target": (84, 224 - u * 62, 40), "left_hand_target": (-48, 282, 24), "eyes": "happy"}
 
     def patron1_state(f: int):
         t = f / 30.0
