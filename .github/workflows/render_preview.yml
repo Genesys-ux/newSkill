@@ -64,7 +64,7 @@ jobs:
           tar -xf /tmp/blender.tar.xz --strip-components=1 -C ~/blender-4.2
           rm -f /tmp/blender.tar.xz
 
-      - name: Render 12 Beauty Audit Keyframes (720x1280)
+      - name: Render Diomede Verification Frames (@0.5s & @15.4s BEFORE vs AFTER)
         env:
           LIBGL_ALWAYS_SOFTWARE: "true"
           GALLIUM_DRIVER: "llvmpipe"
@@ -72,10 +72,17 @@ jobs:
           MESA_GLSL_VERSION_OVERRIDE: "450"
           SYSTEM_PYTHON: "/usr/bin/python3"
         run: |
-          xvfb-run --auto-servernum --server-args="-screen 0 1280x1280x24 +extension GLX +render -noreset" \
-            ~/blender-4.2/blender -b --python blender_project/render_pipeline.py -- \
-            --mode keyframes --width 720 --height 1280 --samples 10
-          python3 scripts/stitch_contact_sheet.py
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1280x24 +extension GLX +render -noreset" \
+              ~/blender-4.2/blender -b --python-exit-code 1 --python blender_project/render_pipeline.py -- \
+              --mode keyframes --width 720 --height 1280 --samples 10
+            python3 scripts/stitch_contact_sheet.py
+          else
+            xvfb-run --auto-servernum --server-args="-screen 0 1280x1280x24 +extension GLX +render -noreset" \
+              ~/blender-4.2/blender -b --python-exit-code 1 --python blender_project/render_pipeline.py -- \
+              --mode verify_location --scene scene_01_diomede --frames 16,462 --width 720 --height 1280 --samples 10
+            python3 scripts/stitch_before_after.py --scene scene_01_diomede --frames 16,462
+          fi
 
       - name: Upload Keyframe Audit Contact Sheet & Individual Keyframes
         uses: actions/upload-artifact@v4

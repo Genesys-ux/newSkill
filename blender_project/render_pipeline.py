@@ -128,11 +128,33 @@ def verify_all_builds(width=540, height=960, samples=8, save_blend=False):
         print(f"[OK] {sname}: {len(scene.objects)} objects, {len(bpy.data.materials)} materials verified!", flush=True)
 
 
+def render_location_before_after(sname: str, frames_list, width=720, height=1280, samples=10):
+    """Render ONLY the requested verification frames (BEFORE vs AFTER) for a single location."""
+    out_dir = os.path.join(ROOT, "build", "keyframes")
+    os.makedirs(out_dir, exist_ok=True)
+    mod = SCENE_MODULES[sname]
+    for tag, sd_flag in [("before", False), ("after", True)]:
+        print(f"\n=== Rendering {sname} [{tag.upper()}] frames {frames_list} @ {width}x{height} ===", flush=True)
+        scene, char_map = mod.build_scene(
+            width=width, height=height, samples=samples,
+            frames_for_sprites=frames_list, single_frame_override=frames_list[0],
+            enable_sd_upgrade=sd_flag,
+        )
+        for f in frames_list:
+            scene.frame_set(f)
+            _swap_character_textures(char_map, f)
+            out_png = os.path.join(out_dir, f"{sname}_{tag}_f{f:04d}.png")
+            scene.render.filepath = out_png
+            bpy.ops.render.render(write_still=True)
+            print(f"[Verify-{tag.upper()}] Saved {out_png}", flush=True)
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=["keyframes", "scene", "verify"], default="keyframes")
+    parser.add_argument("--mode", choices=["keyframes", "scene", "verify", "verify_location"], default="keyframes")
     parser.add_argument("--scene", default="scene_01_diomede")
+    parser.add_argument("--frames", default="16,462")
     parser.add_argument("--width", type=int, default=540)
     parser.add_argument("--height", type=int, default=960)
     parser.add_argument("--samples", type=int, default=8)
@@ -142,6 +164,9 @@ def main():
 
     if args.mode == "verify":
         verify_all_builds(width=args.width, height=args.height, samples=args.samples, save_blend=args.save_blend)
+    elif args.mode == "verify_location":
+        flist = [int(x.strip()) for x in args.frames.split(",") if x.strip()]
+        render_location_before_after(args.scene, flist, width=args.width, height=args.height, samples=args.samples)
     elif args.mode == "keyframes":
         render_keyframes(width=args.width, height=args.height, samples=args.samples)
     else:
