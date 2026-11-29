@@ -274,7 +274,21 @@ def _build_giethoorn_clipping_rows(clip_data: dict) -> list[tuple[str, str, str,
     p_ov = len(parc.get("overlaps", []))
     bank_ov = sum(v["count"] for k, v in e_mv.items() if isinstance(v, dict) and "count" in v and "BankRetain" in k)
 
-    return [
+    sd_ex = e_mv.get("_sd_extra_clipping", {})
+    ph = e_mv.get("_parcel_hand_audit", {})
+    tr_ov = sd_ex.get("tree_vs_roof_bridge", {}).get("overlaps", 0)
+    gr_ov = sd_ex.get("grass_vs_wall_canal", {}).get("overlaps", 0)
+    gr_d = sd_ex.get("grass_vs_wall_canal", {}).get("min_dist_m")
+    rf_ov = sd_ex.get("roof_vs_wall_chimney_dormer", {}).get("overlaps", 0)
+    wf_ov = sd_ex.get("win_fbox_vs_wall", {}).get("overlaps", 0)
+    vn_ov = sd_ex.get("vine_vs_window", {}).get("overlaps", 0)
+    vn_d = sd_ex.get("vine_vs_window", {}).get("min_dist_m")
+    ph_d = ph.get("max_dist_to_hand_m", 0.0)
+    ph_fl = ph.get("floating_frames_gt_5mm", 0)
+    ph_fo = ph.get("parcel_vs_fingers_overlaps", 0) + ph.get("parcel_vs_anouk_body_overlaps", 0)
+    ph_st = ph.get("release_step_1477_1478_m")
+
+    rows = [
         ("1202-1542", "Kaki Raka & Anouk", "Lambung, Dek & Bangku Perahu", f"{boat_char_ov} ov / kaki {max(r_err, a_err):.4f}m, drift {max_drift:.4f}m", "PASS" if boat_char_ov == 0 and max(r_err, a_err) <= 0.008 and max_drift <= 0.001 else "FAIL"),
         ("1202-1542", "Karakter Jembatan & Tepi", "Papan, Railing & Semak", f"{bridge_ov} ov / C={len(c_cl)} / kaki {max(b1_err, b2_err):.4f}m", "PASS" if bridge_ov == 0 and not c_cl and max(b1_err, b2_err) <= 0.008 else "FAIL"),
         ("1202-1542", "Bebek (3 Ekor)", "Bebek Lain & Perahu", f"dd={dd_ov}, db={db_ov} (jarak {ducks.get('min_duck_to_duck_m', 0):.2f}m / {ducks.get('min_duck_to_boat_m', 0):.2f}m)", "PASS" if dd_ov == 0 and db_ov == 0 else "FAIL"),
@@ -282,6 +296,19 @@ def _build_giethoorn_clipping_rows(clip_data: dict) -> list[tuple[str, str, str,
         ("1202-1542", "Perahu (Boat_Root)", "Tepi Kanal & Permukaan Air", f"tepi {bank_ov} ov ({bank_m:.2f}m), draft {draft.get('min_draft_m', 0):.2f}..{draft.get('max_draft_m', 0):.2f}m", "PASS" if bank_ov == 0 and draft.get("status") == "PASS" else "FAIL"),
         ("1202-1542", "Kamera (Tes D)", "Near-Clip & Properti Kanal", f"clip {d_cam.get('clip_start_m', 0):.2f}m, intrusi {d_cam.get('intrusion_count', 0)}", "PASS" if d_cam.get("clip_start_ok") and d_cam.get("intrusion_count", 0) == 0 else "FAIL"),
     ]
+    if sd_ex:
+        rows.extend([
+            ("1342", "Daun & Ranting Pohon", "Atap Rumah & Jembatan", f"{tr_ov} ov", "PASS" if tr_ov == 0 else "FAIL"),
+            ("1342", "Rumput Tepi Sungai", "Dinding & Tepi Kanal", f"{gr_ov} ov (min {gr_d:.3f}m)" if gr_d is not None else f"{gr_ov} ov", "PASS" if gr_ov == 0 else "FAIL"),
+            ("1342", "Atap Jerami Berlapis", "Dinding, Cerobong & Dormer", f"{rf_ov} ov", "PASS" if rf_ov == 0 else "FAIL"),
+            ("1342", "Jendela & Kotak Bunga", "Dinding & Tanaman Rambat", f"wf={wf_ov} ov, vine={vn_ov} ov ({vn_d:.2f}m)" if vn_d is not None else f"wf={wf_ov}, vine={vn_ov}", "PASS" if wf_ov == 0 and vn_ov == 0 else "FAIL"),
+        ])
+    if ph.get("has_hand_rig"):
+        st_txt = f", step77-78={ph_st:.3f}m" if ph_st is not None else ""
+        rows.append(
+            ("1202-1477", "Paket (Hand_R_Grip)", "Tangan, Jari & Badan Anouk", f"max {ph_d:.4f}m, float={ph_fl}, ov={ph_fo}{st_txt}", "PASS" if ph_d <= 0.005 and ph_fl == 0 and ph_fo == 0 else "FAIL")
+        )
+    return rows
 
 
 def _draw_clipping_table(draw: ImageDraw.ImageDraw, x: int, y: int, w: int, rows: list[tuple[str, str, str, str, str]]) -> int:
@@ -366,7 +393,7 @@ def main():
         extra_tests_h = 0
         table_h = 0
     elif has_full_tests:
-        zoom_count = 5
+        zoom_count = 9 if is_giethoorn else 5
         hist_panel_h = 44 + 2 * (175 + 16) + 18
         extra_tests_h = 2 * (test_h + lbl_h + pad) + hist_panel_h + pad
         table_h = (34 + 34 + len(clip_rows) * 30 + 18 + pad) if clip_rows else 0
@@ -468,14 +495,21 @@ def main():
             phone_frame = 1148
             phone_ts_lbl = "@38.3s"
         else:  # scene_04_giethoorn
+            f_hold = 1342 if (1342 in frames) else frames[0]
+            f_pre = 1477 if (1477 in frames) else f_hold
+            f_air = 1492 if (1492 in frames) else frames[-1]
             zoom_specs = [
-                (1342, (0.50, 0.20), (0.50, 0.20), "200% CROP AIR FRESNEL, REFLEKSI, TERATAI & RIAK @44.7s"),
-                (1342, (0.50, 0.44), (0.50, 0.44), "200% CROP PERAHU KAYU BASAH, WATERLINE & KAKI @44.7s"),
-                (1342, (0.26, 0.28), (0.26, 0.28), "200% CROP BEBEK TERPISAH RAPI & RIAK AIR @44.7s"),
-                (1492, (0.68, 0.54), (0.68, 0.54), "200% CROP KOTAK POS BIRU (BEVEL/WEAR) & SURAT @49.7s"),
-                (1342, (0.50, 0.68), (0.50, 0.68), "200% CROP JEMBATAN, LAMPU KECIL & SET DRESSING @44.7s"),
+                (f_hold, (0.50, 0.20), (0.50, 0.20), "200% CROP AIR FRESNEL, TERATAI & DAUN JATUH @44.7s"),
+                (f_hold, (0.50, 0.44), (0.50, 0.44), "200% CROP PERAHU KAYU BASAH, PAKET DI TANGAN (GENGGAM) @44.7s"),
+                (f_pre,  (0.44, 0.42), (0.44, 0.42), "200% CROP PAKET DI TANGAN ANOUK (1 FRAME SEBELUM RELEASE f=1477)"),
+                (f_hold, (0.20, 0.72), (0.20, 0.72), "200% CROP DAUN POHON MUSIM GUGUR & CABANG @44.7s"),
+                (f_hold, (0.18, 0.34), (0.18, 0.34), "200% CROP RUMPUT TEPI SUNGAI — SUDUT KAMERA 1 @44.7s"),
+                (f_air,  (0.80, 0.34), (0.80, 0.34), "200% CROP RUMPUT TEPI SUNGAI — SUDUT KAMERA 2 @49.7s"),
+                (f_hold, (0.82, 0.64), (0.82, 0.64), "200% CROP ATAP JERAMI BERLAPIS, BUBUNGAN & CEROBONG @44.7s"),
+                (f_hold, (0.84, 0.48), (0.84, 0.48), "200% CROP DINDING RUMAH (BATA, JENDELA, KOTAK BUNGA, RAMBAT) @44.7s"),
+                (f_air,  (0.68, 0.54), (0.68, 0.54), "200% CROP KOTAK POS BIRU (BEVEL/WEAR) & SURAT @49.7s"),
             ]
-            phone_frame = 1492
+            phone_frame = f_air
             phone_ts_lbl = "@49.7s"
 
         for zf, uv_b, uv_a, ztitle in zoom_specs:

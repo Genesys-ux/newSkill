@@ -1336,9 +1336,13 @@ def run_giethoorn_audit(scene, start_f=1202, end_f=1542, step=2, label="AFTER"):
             duck_groups[dr.name] = ms
     duck_mesh_set = {m for ms in duck_groups.values() for m in ms}
 
-    parcel_root = bpy.data.objects.get("FlyingParcel")
-    parcel_meshes = [o for o in all_meshes if _root_name(o) == "FlyingParcel" and not _is_hidden(o)]
-    moving_set = set(char_objs) | set(boat_meshes) | duck_mesh_set | set(parcel_meshes)
+    parcel_root = bpy.data.objects.get("SD_FlyingParcel")
+    if parcel_root is None or _is_hidden(parcel_root):
+        parcel_root = bpy.data.objects.get("FlyingParcel")
+    parcel_root_name = parcel_root.name if parcel_root is not None else "FlyingParcel"
+    parcel_meshes = [o for o in all_meshes if _root_name(o) == parcel_root_name and not _is_hidden(o)]
+    anouk_hand_meshes = [o for o in all_meshes if o.name.startswith(("SD_AnoukPalm", "SD_AnoukFinger_")) and not _is_hidden(o)]
+    moving_set = set(char_objs) | set(boat_meshes) | duck_mesh_set | set(parcel_meshes) | set(anouk_hand_meshes)
 
     water_obj = bpy.data.objects.get("CanalWater")
     bank_l = bpy.data.objects.get("CanalBankLeft")
@@ -1356,14 +1360,14 @@ def run_giethoorn_audit(scene, start_f=1202, end_f=1542, step=2, label="AFTER"):
     ignore_static_prefixes = (
         "PainterlyCloud_", "CloudPuff_", "HorizonCanalBend", "SD_CanalBed",
         "SD_ContactShadow_", "SD_BoatWake_", "SD_DuckRipple_", "SD_FallenLeaf_", "SD_LilyPad_",
-        "CanalReed", "CanalCobble", "MatchCracker",
+        "CanalReed", "CanalCobble", "MatchCracker", "SD_GrassClump_", "SD_AnoukPalm", "SD_AnoukFinger_",
     )
     static_meshes = [
         o for o in all_meshes
         if o not in moving_set
         and not _is_hidden(o)
         and not o.name.startswith(ignore_static_prefixes)
-        and not _root_name(o).startswith(("PainterlyCloud_", "MatchCracker", "CanalReed", "CanalCobble"))
+        and not _root_name(o).startswith(("PainterlyCloud_", "MatchCracker", "CanalReed", "CanalCobble", "SD_AnoukHandCradle"))
     ]
 
     truly_static = [o for o in static_meshes if not o.animation_data and (o.parent is None or not o.parent.animation_data)]
@@ -1391,6 +1395,63 @@ def run_giethoorn_audit(scene, start_f=1202, end_f=1542, step=2, label="AFTER"):
     parcel_audit = {"overlaps": [], "min_clearance_arc_m": 99.0}
     boat_water_drafts: list[float] = []
     boat_bank_min_m = 99.0
+
+    # --- EXTENDED STATIC BVH CHECKS (Items 6–9) ---
+    def _check_group_pair(objs_a, objs_b, same_parent=False):
+        ov_pairs = []
+        min_d = 99.0
+        eval_a = [(o, _eval_world_bvh(o, dg0), _world_bbox(o, dg0)) for o in objs_a if not _is_hidden(o)]
+        eval_b = [(o, _eval_world_bvh(o, dg0), _world_bbox(o, dg0)) for o in objs_b if not _is_hidden(o)]
+        eval_a = [(o, b, bb) for o, b, bb in eval_a if b and bb]
+        eval_b = [(o, b, bb) for o, b, bb in eval_b if b and bb]
+        for oa, ba, bba in eval_a:
+            for ob, bb, bbb in eval_b:
+                if oa == ob:
+                    continue
+                if same_parent and oa.parent != ob.parent:
+                    continue
+                d = _aabb_min_dist(bba, bbb)
+                if d < min_d:
+                    min_d = d
+                if _aabb_overlap(bba, bbb) and ba.overlap(bb):
+                    ov_pairs.append(f"{oa.name}<->{ob.name}")
+                    a_overlaps.setdefault(f"{oa.name} <-> {ob.name}", []).append(1342)
+        return {"overlaps": len(ov_pairs), "min_dist_m": round(min_d, 4) if min_d < 90 else None, "sample": ov_pairs[:6]}
+
+    sd_tree_parts = [o for o in all_meshes if o.name.startswith(("SD_TreeCanopy_", "SD_TreeBranch_")) and not _is_hidden(o)]
+    sd_roofs = [o for o in all_meshes if o.name.endswith("_thatch") and not _is_hidden(o)]
+    bridge_all = [o for o in all_meshes if o.name.startswith("Footbridge") and not _is_hidden(o)]
+    sd_grass = [o for o in all_meshes if o.name.startswith("SD_GrassClump_") and not _is_hidden(o)]
+    sd_walls = [o for o in all_meshes if o.name.startswith("SD_Cottage") and (o.name.endswith("_body") or o.name.endswith("_plinth")) and not _is_hidden(o)]
+    sd_chim_dorm = [o for o in all_meshes if o.name.startswith("SD_Cottage") and any(k in o.name for k in ("_chimney", "_dormBody", "_dormCap")) and not _is_hidden(o)]
+    sd_win_fbox = [o for o in all_meshes if o.name.startswith("SD_Cottage") and any(k in o.name for k in ("_winFrame_", "_fbox_")) and not _is_hidden(o)]
+    sd_bodies = [o for o in all_meshes if o.name.startswith("SD_Cottage") and o.name.endswith("_body") and not _is_hidden(o)]
+    sd_vines = [o for o in all_meshes if o.name.startswith("SD_Cottage") and "_vine_" in o.name and not _is_hidden(o)]
+    sd_windows = [o for o in all_meshes if o.name.startswith("SD_Cottage") and any(k in o.name for k in ("_winFrame_", "_winGlass_", "_shutL_", "_shutR_")) and not _is_hidden(o)]
+
+    sd_extra_clipping = {
+        "tree_vs_roof_bridge": _check_group_pair(sd_tree_parts, sd_roofs + bridge_all),
+        "grass_vs_wall_canal": _check_group_pair(sd_grass, sd_walls + ret_objs),
+        "roof_vs_wall_chimney_dormer": _check_group_pair(sd_roofs, sd_bodies + sd_chim_dorm, same_parent=True),
+        "win_fbox_vs_wall": _check_group_pair(sd_win_fbox, sd_bodies, same_parent=True),
+        "vine_vs_window": _check_group_pair(sd_vines, sd_windows, same_parent=True),
+    }
+
+    # --- EXTENDED PARCEL HAND-GRIP AUDIT (Item 10) ---
+    hand_rig = bpy.data.objects.get("SD_Anouk_HandRig")
+    parcel_box_obj = bpy.data.objects.get("SD_ParcelBox") or bpy.data.objects.get("ParcelBox")
+    anouk_char_obj = bpy.data.objects.get("Char_anouk")
+    parcel_hand_audit = {
+        "has_hand_rig": hand_rig is not None,
+        "max_dist_to_hand_m": 0.0,
+        "floating_frames_gt_5mm": 0,
+        "parcel_vs_fingers_overlaps": 0,
+        "parcel_vs_anouk_body_overlaps": 0,
+        "release_step_1477_1478_m": None,
+        "frames_checked": 0,
+    }
+    pos_1477 = None
+    pos_1478 = None
 
     for f in range(start_f, end_f + 1, step):
         scene.frame_set(f)
@@ -1578,9 +1639,57 @@ def run_giethoorn_audit(scene, start_f=1202, end_f=1542, step=2, label="AFTER"):
                     if d_ps < parcel_audit["min_clearance_arc_m"]:
                         parcel_audit["min_clearance_arc_m"] = round(d_ps, 4)
                     if _aabb_overlap(pbb, sbb) and pbvh.overlap(sbvh):
-                        e_issues.setdefault(f"FlyingParcel <-> {so.name}", []).append(f)
+                        e_issues.setdefault(f"{parcel_root_name} <-> {so.name}", []).append(f)
                         if f"{so.name}@f{f}" not in parcel_audit["overlaps"]:
                             parcel_audit["overlaps"].append(f"{so.name}@f{f}")
+
+        # --- TEST E4: Parcel Hand-Grip Phase (Item 10, f=start_f..1477) ---
+        if hand_rig is not None and parcel_root is not None and start_f <= f <= 1477:
+            eh = hand_rig.evaluated_get(dg)
+            ep = parcel_root.evaluated_get(dg)
+            hand_w = eh.matrix_world @ eh.pose.bones["Hand_R_Grip"].head
+            parc_w = ep.matrix_world.translation
+            dist_h = float((parc_w - hand_w).length)
+            parcel_hand_audit["frames_checked"] += 1
+            if dist_h > parcel_hand_audit["max_dist_to_hand_m"]:
+                parcel_hand_audit["max_dist_to_hand_m"] = round(dist_h, 5)
+            if dist_h > 0.005:
+                parcel_hand_audit["floating_frames_gt_5mm"] += 1
+                e_issues.setdefault("SD_FlyingParcel_FloatFromHand", []).append(f)
+            if parcel_box_obj is not None:
+                pbvh_h = _eval_world_bvh(parcel_box_obj, dg)
+                pbb_h = _world_bbox(parcel_box_obj, dg)
+                if pbvh_h and pbb_h:
+                    for fm in anouk_hand_meshes:
+                        fbvh = _eval_world_bvh(fm, dg)
+                        fbb = _world_bbox(fm, dg)
+                        if fbvh and fbb and _aabb_overlap(pbb_h, fbb) and pbvh_h.overlap(fbvh):
+                            parcel_hand_audit["parcel_vs_fingers_overlaps"] += 1
+                            e_issues.setdefault(f"SD_ParcelBox <-> {fm.name}", []).append(f)
+                    if anouk_char_obj is not None:
+                        abox = _char_body_box(anouk_char_obj, dg)
+                        if abox is not None and _aabb_overlap(pbb_h, abox):
+                            abvh = _box_to_bvh(*abox)
+                            if pbvh_h.overlap(abvh):
+                                parcel_hand_audit["parcel_vs_anouk_body_overlaps"] += 1
+                                e_issues.setdefault("SD_ParcelBox <-> Char_anouk", []).append(f)
+
+    # Exact release continuity check at f=1477 vs f=1478 (even when step=2 skips 1477!)
+    if parcel_root is not None and hand_rig is not None:
+        scene.frame_set(1477)
+        dg77 = bpy.context.evaluated_depsgraph_get()
+        eh77 = hand_rig.evaluated_get(dg77)
+        ep77 = parcel_root.evaluated_get(dg77)
+        pos_1477 = ep77.matrix_world.translation.copy()
+        d77 = float((pos_1477 - (eh77.matrix_world @ eh77.pose.bones["Hand_R_Grip"].head)).length)
+        if d77 > parcel_hand_audit["max_dist_to_hand_m"]:
+            parcel_hand_audit["max_dist_to_hand_m"] = round(d77, 5)
+        if d77 > 0.005:
+            parcel_hand_audit["floating_frames_gt_5mm"] += 1
+        scene.frame_set(1478)
+        dg78 = bpy.context.evaluated_depsgraph_get()
+        pos_1478 = parcel_root.evaluated_get(dg78).matrix_world.translation.copy()
+        parcel_hand_audit["release_step_1477_1478_m"] = round(float((pos_1478 - pos_1477).length), 4)
 
     def _fmt(flist):
         return {"count": len(flist), "first": min(flist), "last": max(flist), "sample": flist[:8]}
@@ -1606,6 +1715,8 @@ def run_giethoorn_audit(scene, start_f=1202, end_f=1542, step=2, label="AFTER"):
     report["E_moving_props"]["_boat_bank_min_clearance_m"] = boat_bank_min_m
     report["E_moving_props"]["_duck_audit"] = duck_audit
     report["E_moving_props"]["_parcel_arc_audit"] = parcel_audit
+    report["E_moving_props"]["_sd_extra_clipping"] = sd_extra_clipping
+    report["E_moving_props"]["_parcel_hand_audit"] = parcel_hand_audit
     return report
 
 

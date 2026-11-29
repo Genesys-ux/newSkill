@@ -783,8 +783,9 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
         ("CottageFar2", ( 6.5, -19.5, 0.36), math.radians( 65), "#BA7C4E", col_env),
         ("CottageFar3", ( 0.8, -26.5, 0.36), math.radians( 12), "#944234", col_env),
     ]
+    legacy_cottages = []
     for cname, cloc, crot, bhex, tcol in cottage_specs:
-        _build_thatched_cottage(cname, cloc, crot, bhex, tcol)
+        legacy_cottages.append(_build_thatched_cottage(cname, cloc, crot, bhex, tcol))
 
     import_asset("greenhouse", loc=(-8.8, 4.0, 0.36), rot_z=math.radians(90), target_height_m=3.1, col=col_ctx, apply_cel_shade=True, ground_obj=bank_l, embed=0.02, name="DutchGreenhouse")
     import_asset("bicycle", loc=(-3.9, 0.85, 0.36), rot_z=math.radians(28), target_height_m=1.08, col=col_ctx, apply_cel_shade=True, ground_obj=bank_l, embed=0.01, name="DutchGLBBike_1")
@@ -801,6 +802,7 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
         (-3.2, -23.5, 7.2, bend_hill, col_env), (3.8, -24.0, 7.5, bend_hill, col_env), (-0.4, -28.5, 8.0, bend_hill, col_env),
         (-7.8, -25.0, 7.6, bend_hill, col_env), (7.5, -26.0, 7.4, bend_hill, col_env),
     ]
+    legacy_trees = []
     for idx, (tx, ty, th, g_obj, tcol) in enumerate(tree_locs):
         tr = import_asset(
             canal_tree_keys[idx % len(canal_tree_keys)],
@@ -814,6 +816,7 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
         for f in range(START_F, END_F + 1, 30):
             tr.rotation_euler = (math.sin(f * 0.08 + idx) * 0.018, math.cos(f * 0.06 + idx) * 0.018, tr.rotation_euler.z)
             tr.keyframe_insert("rotation_euler", frame=f)
+        legacy_trees.append(tr)
 
     hyd_colors = ["#5D8EEB", "#EB78A8", "#9B7CE8"]
     for ci, hcol in enumerate(hyd_colors):
@@ -852,18 +855,19 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
             rip.keyframe_insert("scale", frame=f)
         old_ducks.append(duck)
 
-    scatter_asset_instances(
+    legacy_reeds = []
+    legacy_reeds.extend(scatter_asset_instances(
         ["tall_grass", "fern", "clover"], bank_l,
         cluster_centers=[(-3.0, -8.5), (-3.0, -3.5), (-3.0, -0.8), (-3.0, 2.5), (-3.0, 7.5)],
         per_cluster=5, cluster_radius=0.85, scale_range=(0.85, 1.15), target_height_m=0.52,
         col=col_clut, apply_cel_shade=True, seed=44, embed=0.03, name_prefix="CanalReedL",
-    )
-    scatter_asset_instances(
+    ) or [])
+    legacy_reeds.extend(scatter_asset_instances(
         ["tall_grass", "fern", "clover"], bank_r,
         cluster_centers=[(3.0, -7.5), (3.0, -2.0), (3.0, -0.8), (3.0, 3.5), (3.0, 6.9), (3.0, 9.8)],
         per_cluster=5, cluster_radius=0.85, scale_range=(0.85, 1.15), target_height_m=0.52,
         col=col_clut, apply_cel_shade=True, seed=45, embed=0.03, name_prefix="CanalReedR",
-    )
+    ) or [])
     scatter_asset_instances(
         ["pebble_round", "pebble_round_2"], bank_l,
         cluster_centers=[(-3.5, -0.8), (-3.4, 4.5)],
@@ -1000,13 +1004,8 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
                     bl = create_mesh_ellipsoid(f"SD_LotusBloom_{ci}", (0.075, 0.075, 0.055), subdiv=1, loc=(px, py, 0.036), mat=sd_lotus_p if ci % 2 == 0 else sd_lotus_w, col=col_sd)
                     bl.visible_shadow = False
 
-        # 5B) Warm Golden Fallen Leaves scattered gently across foreground & mid-canal water (`y = -3.5..+9.5`)
-        for li in range(36):
-            lx = l_rng.uniform(-2.25, 2.25)
-            ly = l_rng.uniform(-3.5, 9.6)
-            lr = l_rng.uniform(0.045, 0.085)
-            lf = create_mesh_ellipsoid(f"SD_FallenLeaf_{li:02d}", (lr, lr * 0.62, 0.005), subdiv=1, loc=(lx, ly, 0.016), rot=(0, 0, l_rng.uniform(0, math.tau)), mat=sd_leaf_mats[li % 3], col=col_sd)
-            lf.visible_shadow = False
+        # 5B) Item 6e — Grouped Autumn Fallen Leaves on canal water edges & banks (replaces uniform scatter!)
+        # (Built below via build_sd_grouped_fallen_leaves after raycast helper is ready)
 
         # 5C) Wooden Mooring Bollards & Draped/Coiled Hemp Mooring Ropes along both canal retaining walls (`x = +/-2.58`)
         for mi, (mx, my) in enumerate([(-2.58, -2.1), (-2.58, 1.4), (-2.58, 3.8), (-2.58, 7.2), (2.58, -1.9), (2.58, 1.8), (2.58, 4.2), (2.58, 8.9)]):
@@ -1137,5 +1136,58 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
             single_frame_override=single_frame_override, parent_obj=p_obj,
         )
         char_map[cid] = (obj, tex, sdir)
+
+    # --- 6. ITEMS 6–10 SD_GIETHOORN UPGRADES (100% REVERSIBLE, ZERO TIMING/CAMERA/ARC CHANGE!) ---
+    if enable_sd_upgrade:
+        from sd_giethoorn_assets import (
+            build_sd_autumn_trees,
+            build_sd_grouped_fallen_leaves,
+            build_sd_riverbank_grass,
+            build_sd_giethoorn_cottages,
+            build_sd_anouk_hand_parcel,
+        )
+
+        # Hide legacy trees, riverbank grass cards, flat cottages & floating parcel reversibly
+        for obj in legacy_trees:
+            _hide_reversible(obj)
+        for obj in legacy_reeds:
+            _hide_reversible(obj)
+        # Also catch any CanalReedL/R objects by name in case scatter_asset_instances returned None
+        for obj in list(scene.objects):
+            if obj.name.startswith(("CanalReedL", "CanalReedR")):
+                _hide_reversible(obj)
+        for obj in legacy_cottages:
+            _hide_reversible(obj)
+        _hide_reversible(parcel_grp)
+
+        # Item 6: Organic Multi-Cluster Autumn Trees + Grouped Fallen Leaves
+        sd_tree_specs = [
+            (-3.80, -14.2, 5.8, bank_l, 1.02),
+            ( 4.05,  -9.8, 6.0, bank_r, 1.02),
+            (-3.85,  -5.0, 5.7, bank_l, 0.98),
+            ( 3.55,   1.45, 5.7, bank_r, 0.86),
+            (-3.55,   4.10, 5.8, bank_l, 0.88),
+            ( 3.55,   9.80, 6.0, bank_r, 0.86),
+            (-3.40, -24.2, 7.0, bend_hill, 1.12),
+            ( 3.90, -24.5, 7.2, bend_hill, 1.12),
+            (-0.40, -29.2, 7.6, bend_hill, 1.22),
+            (-8.00, -25.5, 7.4, bend_hill, 1.18),
+            ( 7.80, -26.2, 7.2, bend_hill, 1.18),
+        ]
+        build_sd_autumn_trees(col_sd, sd_tree_specs, _raycast_z, START_F, END_F)
+        build_sd_grouped_fallen_leaves(col_sd, bank_l, bank_r, _raycast_z)
+
+        # Item 7: Two-Sided Riverbank Grass Clusters (zero black sides, zero inverted hull!)
+        build_sd_riverbank_grass(col_sd, bank_l, bank_r, _raycast_z)
+
+        # Items 8 & 9: Layered Thatched Roofs + Varied Volumetric Dutch Brick Cottages
+        build_sd_giethoorn_cottages(col_sd, cottage_specs)
+
+        # Item 10: Parcel Attached to Anouk's 3D Hand Bone (`SD_Anouk_HandRig` / `Hand_R_Grip`)
+        build_sd_anouk_hand_parcel(
+            scene, col_sd, char_map["anouk"][0], boat_grp,
+            CAMERA_KEYFRAMES, anouk_state, boat_y_at,
+            START_F, END_F, release_f=1478, land_f=1510, hide_f=1512,
+        )
 
     return scene, char_map

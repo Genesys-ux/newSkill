@@ -80,10 +80,10 @@ jobs:
           else
             xvfb-run --auto-servernum --server-args="-screen 0 1280x1280x24 +extension GLX +render -noreset" \
               ~/blender-4.2/blender -b --python-exit-code 1 --python blender_project/render_pipeline.py -- \
-              --mode verify_location --scene scene_04_giethoorn --frames 1342,1492 --width 720 --height 1280 --samples 10
+              --mode verify_location --scene scene_04_giethoorn --frames 1342,1477,1492 --width 720 --height 1280 --samples 10
             ~/blender-4.2/blender -b --python-exit-code 1 --python scripts/check_clipping.py -- \
               --scene scene_04_giethoorn --step 2 --label AFTER --out-json build/keyframes/scene_04_giethoorn_clipping_after.json
-            python3 scripts/stitch_before_after.py --scene scene_04_giethoorn --frames 1342,1492 \
+            python3 scripts/stitch_before_after.py --scene scene_04_giethoorn --frames 1342,1477,1492 \
               --clipping-json build/keyframes/scene_04_giethoorn_clipping_after.json
           fi
 
