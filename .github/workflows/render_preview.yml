@@ -64,7 +64,7 @@ jobs:
           tar -xf /tmp/blender.tar.xz --strip-components=1 -C ~/blender-4.2
           rm -f /tmp/blender.tar.xz
 
-      - name: Render Thimphu Verification Frames (@36.2s & @38.3s BEFORE vs AFTER)
+      - name: Render Giethoorn Verification Frames (@44.7s & @49.7s BEFORE vs AFTER)
         env:
           LIBGL_ALWAYS_SOFTWARE: "true"
           GALLIUM_DRIVER: "llvmpipe"
@@ -80,11 +80,11 @@ jobs:
           else
             xvfb-run --auto-servernum --server-args="-screen 0 1280x1280x24 +extension GLX +render -noreset" \
               ~/blender-4.2/blender -b --python-exit-code 1 --python blender_project/render_pipeline.py -- \
-              --mode verify_location --scene scene_03_thimphu --frames 1085,1148 --width 720 --height 1280 --samples 10
+              --mode verify_location --scene scene_04_giethoorn --frames 1342,1492 --width 720 --height 1280 --samples 10
             ~/blender-4.2/blender -b --python-exit-code 1 --python scripts/check_clipping.py -- \
-              --scene scene_03_thimphu --step 2 --label AFTER --out-json build/keyframes/scene_03_thimphu_clipping_after.json
-            python3 scripts/stitch_before_after.py --scene scene_03_thimphu --frames 1085,1148 \
-              --clipping-json build/keyframes/scene_03_thimphu_clipping_after.json
+              --scene scene_04_giethoorn --step 2 --label AFTER --out-json build/keyframes/scene_04_giethoorn_clipping_after.json
+            python3 scripts/stitch_before_after.py --scene scene_04_giethoorn --frames 1342,1492 \
+              --clipping-json build/keyframes/scene_04_giethoorn_clipping_after.json
           fi
 
       - name: Upload Keyframe Audit Contact Sheet & Individual Keyframes

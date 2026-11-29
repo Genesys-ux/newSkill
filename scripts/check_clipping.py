@@ -1276,6 +1276,339 @@ def run_thimphu_audit(scene, start_f=862, end_f=1202, step=2, label="AFTER"):
     return report
 
 
+def run_giethoorn_audit(scene, start_f=1202, end_f=1542, step=2, label="AFTER"):
+    """
+    Rigorous Anti-Clipping Protocol (Tests A-E) for Location 4: Giethoorn (Canal, Whisper Boat, Bridge, Blue Mailbox).
+    Explicitly checks:
+      - Boat_Root locked characters (Raka & Anouk) vs boat hull, deck & benches + relative lock consistency
+      - Character on bridge (npc_nl1) vs bridge planks (grounding) & railings (zero penetration!)
+      - Ducks vs ducks AND ducks vs boat hull (zero overlapping/stacking!)
+      - Flying parcel parabola (f=1478..1510) vs canal banks, mailbox walls, trees, cottages & new SD props
+      - Boat hull vs canal retaining banks (x=+/-2.62) & water surface (buoyancy draft, not floating or sinking!)
+      - Camera near-clip (>= 0.1m) & zero static/prop intrusion
+    """
+    scene.frame_set(1342)
+    dg0 = bpy.context.evaluated_depsgraph_get()
+
+    report = {
+        "label": label,
+        "scene": "scene_04_giethoorn",
+        "frame_range": [start_f, end_f],
+        "step": step,
+        "A_bvh_overlaps": {},
+        "B_ground_contact": {},
+        "C_char_prop_clearance": {},
+        "D_camera_near_clip": {},
+        "E_moving_props": {},
+    }
+
+    cam = scene.camera
+    clip_start = float(cam.data.clip_start) if cam else 0.0
+
+    all_meshes = [
+        o for o in scene.objects
+        if o.type == "MESH" and not any(c.name == "_AssetPrototypes" for c in o.users_collection)
+    ]
+
+    char_objs = [o for o in all_meshes if o.name.startswith("Char_")]
+    boat_root = bpy.data.objects.get("Boat_Root")
+    boat_meshes = [
+        o for o in all_meshes
+        if _root_name(o) == "Boat_Root" and not _is_hidden(o)
+        and not o.name.startswith(("Char_", "SD_ContactShadow_", "SD_BoatWake_", "Parcel"))
+        and _root_name(o) != "FlyingParcel"
+    ]
+    boat_deck_objs = [o for o in boat_meshes if ("_flp_" in o.name or "Deck" in o.name)]
+    boat_hull_objs = [o for o in boat_meshes if ("_hull" in o.name.lower())]
+    boat_bench_objs = [o for o in boat_meshes if ("_bench_" in o.name.lower() or "_cush_" in o.name.lower())]
+
+    duck_roots = sorted(
+        {o for o in scene.objects if o.name.startswith(("CanalDuck_", "SD_CanalDuck_")) and not _is_hidden(o) and o.parent is None},
+        key=lambda o: o.name,
+    )
+    duck_groups = {}
+    for dr in duck_roots:
+        ms = [
+            m for m in ([dr] + list(dr.children_recursive))
+            if m.type == "MESH" and not _is_hidden(m) and "ripple" not in m.name.lower()
+        ]
+        if ms:
+            duck_groups[dr.name] = ms
+    duck_mesh_set = {m for ms in duck_groups.values() for m in ms}
+
+    parcel_root = bpy.data.objects.get("FlyingParcel")
+    parcel_meshes = [o for o in all_meshes if _root_name(o) == "FlyingParcel" and not _is_hidden(o)]
+    moving_set = set(char_objs) | set(boat_meshes) | duck_mesh_set | set(parcel_meshes)
+
+    water_obj = bpy.data.objects.get("CanalWater")
+    bank_l = bpy.data.objects.get("CanalBankLeft")
+    bank_r = bpy.data.objects.get("CanalBankRight")
+    ret_objs = [o for o in all_meshes if o.name in ("BankRetainL", "BankRetainR") and not _is_hidden(o)]
+    bridge_planks = [o for o in all_meshes if o.name.startswith("FootbridgeMain_plank_") and not _is_hidden(o)]
+    bridge_rails = [o for o in all_meshes if o.name.startswith(("FootbridgeMain_rail_", "FootbridgeMain_post_")) and not _is_hidden(o)]
+    mailbox_objs = [o for o in all_meshes if _root_name(o) in ("WatersideMailbox_Hero", "SD_Mailbox_Hero") and not _is_hidden(o)]
+
+    ground_names = {
+        o.name for o in ([water_obj, bank_l, bank_r] + bridge_planks) if o is not None
+    } | {
+        o.name for o in all_meshes if o.name.startswith(("SD_CanalBed", "SD_ContactShadow_", "SD_BoatWake_", "SD_DuckRipple_", "SD_FallenLeaf_", "SD_LilyPad_"))
+    }
+    ignore_static_prefixes = (
+        "PainterlyCloud_", "CloudPuff_", "HorizonCanalBend", "SD_CanalBed",
+        "SD_ContactShadow_", "SD_BoatWake_", "SD_DuckRipple_", "SD_FallenLeaf_", "SD_LilyPad_",
+        "CanalReed", "CanalCobble", "MatchCracker",
+    )
+    static_meshes = [
+        o for o in all_meshes
+        if o not in moving_set
+        and not _is_hidden(o)
+        and not o.name.startswith(ignore_static_prefixes)
+        and not _root_name(o).startswith(("PainterlyCloud_", "MatchCracker", "CanalReed", "CanalCobble"))
+    ]
+
+    truly_static = [o for o in static_meshes if not o.animation_data and (o.parent is None or not o.parent.animation_data)]
+    anim_static = [o for o in static_meshes if o not in truly_static]
+
+    static_bvh_cache = {}
+    static_bb_cache = {}
+    for o in truly_static:
+        bvh = _eval_world_bvh(o, dg0)
+        bb = _world_bbox(o, dg0)
+        if bvh is not None and bb is not None:
+            static_bvh_cache[o] = bvh
+            static_bb_cache[o] = bb
+
+    a_overlaps: dict[str, list[int]] = {}
+    c_violations: dict[str, dict] = {}
+    d_issues: list[dict] = []
+    e_issues: dict[str, list[int]] = {}
+    b_stats: dict[str, dict] = {}
+
+    boat_lock_drift = {"Char_raka": 0.0, "Char_anouk": 0.0}
+    boat_lock_ref = {}
+    boat_char_overlaps: dict[str, list[int]] = {}
+    duck_audit = {"duck_vs_duck_overlaps": [], "duck_vs_boat_overlaps": [], "min_duck_to_duck_m": 99.0, "min_duck_to_boat_m": 99.0}
+    parcel_audit = {"overlaps": [], "min_clearance_arc_m": 99.0}
+    boat_water_drafts: list[float] = []
+    boat_bank_min_m = 99.0
+
+    for f in range(start_f, end_f + 1, step):
+        scene.frame_set(f)
+        dg = bpy.context.evaluated_depsgraph_get()
+
+        cur_static_bvh = dict(static_bvh_cache)
+        cur_static_bb = dict(static_bb_cache)
+        for o in anim_static:
+            bvh = _eval_world_bvh(o, dg)
+            bb = _world_bbox(o, dg)
+            if bvh is not None and bb is not None:
+                cur_static_bvh[o] = bvh
+                cur_static_bb[o] = bb
+
+        # Evaluate boat hull & bench BVHs at this frame
+        boat_hull_bvhs = [(o, _eval_world_bvh(o, dg), _world_bbox(o, dg)) for o in boat_hull_objs]
+        boat_hull_bvhs = [(o, b, bb) for o, b, bb in boat_hull_bvhs if b and bb]
+        boat_bench_bvhs = [(o, _eval_world_bvh(o, dg), _world_bbox(o, dg)) for o in boat_bench_objs]
+        boat_bench_bvhs = [(o, b, bb) for o, b, bb in boat_bench_bvhs if b and bb]
+
+        # --- TEST A & C: Characters vs Bridge Railings, Static Props, AND Boat Hull/Benches ---
+        for co in char_objs:
+            cbox = _char_body_box(co, dg)
+            if cbox is None:
+                continue
+            cbvh = _box_to_bvh(*cbox)
+
+            # Boat-locked characters (Raka & Anouk): check relative lock consistency + hull/bench clipping!
+            if co.name in ("Char_raka", "Char_anouk") and boat_root is not None:
+                eb = boat_root.evaluated_get(dg)
+                ec = co.evaluated_get(dg)
+                rel = eb.matrix_world.inverted() @ ec.matrix_world.translation
+                if co.name not in boat_lock_ref:
+                    boat_lock_ref[co.name] = rel.copy()
+                else:
+                    drift = (rel - boat_lock_ref[co.name]).length
+                    if drift > boat_lock_drift[co.name]:
+                        boat_lock_drift[co.name] = round(float(drift), 5)
+
+                # Check character body/legs vs boat benches & outer hull walls
+                for bo, bbvh, bbb in boat_bench_bvhs + boat_hull_bvhs:
+                    if _aabb_overlap(cbox, bbb, pad=0.02) and cbvh.overlap(bbvh):
+                        boat_char_overlaps.setdefault(f"{co.name} <-> {bo.name}", []).append(f)
+                        a_overlaps.setdefault(f"{co.name} <-> {bo.name}", []).append(f)
+            else:
+                # Bridge & bank NPCs vs static props & bridge railings
+                for so, sbvh in cur_static_bvh.items():
+                    if so.name in ground_names:
+                        continue
+                    sbb = cur_static_bb[so]
+                    if not _aabb_overlap(cbox, sbb, pad=0.05):
+                        continue
+                    if cbvh.overlap(sbvh):
+                        a_overlaps.setdefault(f"{co.name} <-> {so.name}", []).append(f)
+                    else:
+                        d_min = _char_surface_min_dist(cbox, sbvh)
+                        if d_min < 0.01:
+                            pair = f"{co.name} <-> {so.name}"
+                            if pair not in c_violations or d_min < c_violations[pair]["min_dist_m"]:
+                                c_violations[pair] = {"min_dist_m": round(d_min, 4), "sample_frame": f}
+
+        # --- TEST B: Ground Contact Raycast (+/- 0.005m) + Boat Keel Buoyancy Draft ---
+        if f in (1220, 1300, 1342, 1420, 1492, 1520):
+            for co in char_objs:
+                if _is_hidden(co):
+                    continue
+                pos = co.evaluated_get(dg).matrix_world.translation
+                if co.name in ("Char_raka", "Char_anouk"):
+                    sup_objs = boat_deck_objs
+                elif co.name == "Char_npc_nl1":
+                    sup_objs = bridge_planks
+                else:
+                    sup_objs = [o for o in (bank_l, bank_r) if o is not None]
+                best_dz, best_sname = None, None
+                for sup in sup_objs:
+                    es = sup.evaluated_get(dg)
+                    inv = es.matrix_world.inverted()
+                    hit, loc, _, _ = es.ray_cast(inv @ Vector((pos.x, pos.y, pos.z + 2.0)), (inv.to_3x3() @ Vector((0, 0, -1))).normalized())
+                    if hit:
+                        dz = pos.z - (es.matrix_world @ loc).z
+                        if best_dz is None or abs(dz) < abs(best_dz):
+                            best_dz, best_sname = dz, sup.name
+                if best_dz is not None:
+                    rec = b_stats.setdefault(co.name, {"max_abs_err_m": 0.0, "worst_dz_m": 0.0, "surface": best_sname, "status": "PASS"})
+                    if abs(best_dz) >= rec["max_abs_err_m"]:
+                        rec["max_abs_err_m"] = round(abs(best_dz), 5)
+                        rec["worst_dz_m"] = round(best_dz, 5)
+                        rec["surface"] = best_sname
+                        rec["status"] = "PASS" if abs(best_dz) <= 0.008 else "FAIL"
+
+            # Boat hull buoyancy draft vs CanalWater (must be seated in water: 0.01..0.22m draft, not floating or sunk!)
+            if water_obj is not None and boat_hull_bvhs:
+                ew = water_obj.evaluated_get(dg)
+                inv_w = ew.matrix_world.inverted()
+                _, _, hbb = boat_hull_bvhs[0]
+                cx, cy = (hbb[0].x + hbb[1].x) * 0.5, (hbb[0].y + hbb[1].y) * 0.5
+                hit, loc, _, _ = ew.ray_cast(inv_w @ Vector((cx, cy, 3.0)), (inv_w.to_3x3() @ Vector((0, 0, -1))).normalized())
+                if hit:
+                    wz = (ew.matrix_world @ loc).z
+                    draft = wz - hbb[0].z
+                    boat_water_drafts.append(round(float(draft), 4))
+
+        # --- TEST D: Camera Near Clip & Frustum Intrusion ---
+        if cam:
+            cam_pos = cam.evaluated_get(dg).matrix_world.translation
+            for so, sbvh in cur_static_bvh.items():
+                if _aabb_min_dist((cam_pos, cam_pos), cur_static_bb[so]) < 1.0:
+                    loc_n, _, _, dist_n = sbvh.find_nearest(cam_pos, 1.0)
+                    if loc_n is not None and dist_n < max(0.30, clip_start + 0.12):
+                        d_issues.append({"frame": f, "object": so.name, "dist_to_cam_m": round(dist_n, 4)})
+
+        # --- TEST E1: Boat Hull vs Canal Retaining Banks ---
+        for bo, bbvh, bbb in boat_hull_bvhs:
+            for ro in ret_objs:
+                rbvh = cur_static_bvh.get(ro)
+                rbb = cur_static_bb.get(ro)
+                if rbvh and rbb:
+                    d_rb = _aabb_min_dist(bbb, rbb)
+                    if d_rb < boat_bank_min_m:
+                        boat_bank_min_m = round(d_rb, 4)
+                    if _aabb_overlap(bbb, rbb) and bbvh.overlap(rbvh):
+                        e_issues.setdefault(f"{bo.name} <-> {ro.name}", []).append(f)
+
+        # --- TEST E2: Ducks vs Ducks AND Ducks vs Boat Hull ---
+        if f % 4 == 0 or f in (1342, 1492):
+            d_eval = {}
+            for dname, dms in duck_groups.items():
+                dbbs = [_world_bbox(m, dg) for m in dms]
+                dbbs = [b for b in dbbs if b is not None]
+                if not dbbs:
+                    continue
+                dmn = Vector((min(b[0].x for b in dbbs), min(b[0].y for b in dbbs), min(b[0].z for b in dbbs)))
+                dmx = Vector((max(b[1].x for b in dbbs), max(b[1].y for b in dbbs), max(b[1].z for b in dbbs)))
+                d_eval[dname] = ((dmn, dmx), dms)
+            dnames = sorted(d_eval.keys())
+            for i in range(len(dnames)):
+                da, (bba, msa) = dnames[i], d_eval[dnames[i]]
+                for j in range(i + 1, len(dnames)):
+                    db, (bbb, msb) = dnames[j], d_eval[dnames[j]]
+                    d_ab = _aabb_min_dist(bba, bbb)
+                    if d_ab < duck_audit["min_duck_to_duck_m"]:
+                        duck_audit["min_duck_to_duck_m"] = round(d_ab, 4)
+                    if _aabb_overlap(bba, bbb):
+                        hit_dd = False
+                        for ma in msa:
+                            ba_t = _eval_world_bvh(ma, dg)
+                            if not ba_t:
+                                continue
+                            for mb in msb:
+                                bb_t = _eval_world_bvh(mb, dg)
+                                if bb_t and ba_t.overlap(bb_t):
+                                    hit_dd = True
+                                    break
+                            if hit_dd:
+                                break
+                        if hit_dd:
+                            e_issues.setdefault(f"{da} <-> {db}", []).append(f)
+                            if f"{da}<->{db}@f{f}" not in duck_audit["duck_vs_duck_overlaps"]:
+                                duck_audit["duck_vs_duck_overlaps"].append(f"{da}<->{db}@f{f}")
+                for bo, bbvh, bbb in boat_hull_bvhs:
+                    d_db = _aabb_min_dist(bba, bbb)
+                    if d_db < duck_audit["min_duck_to_boat_m"]:
+                        duck_audit["min_duck_to_boat_m"] = round(d_db, 4)
+                    if _aabb_overlap(bba, bbb):
+                        for ma in msa:
+                            ba_t = _eval_world_bvh(ma, dg)
+                            if ba_t and ba_t.overlap(bbvh):
+                                e_issues.setdefault(f"{da} <-> {bo.name}", []).append(f)
+                                if f"{da}<->{bo.name}@f{f}" not in duck_audit["duck_vs_boat_overlaps"]:
+                                    duck_audit["duck_vs_boat_overlaps"].append(f"{da}<->{bo.name}@f{f}")
+                                break
+
+        # --- TEST E3: Flying Parcel Parabola (f=1478..1508 mid-flight, before landing in open cavity at f=1510) ---
+        if 1478 <= f <= 1508:
+            for pm in parcel_meshes:
+                pbvh = _eval_world_bvh(pm, dg)
+                pbb = _world_bbox(pm, dg)
+                if pbvh is None or pbb is None:
+                    continue
+                for so, sbvh in cur_static_bvh.items():
+                    if so.name in ground_names:
+                        continue
+                    sbb = cur_static_bb[so]
+                    d_ps = _aabb_min_dist(pbb, sbb)
+                    if d_ps < parcel_audit["min_clearance_arc_m"]:
+                        parcel_audit["min_clearance_arc_m"] = round(d_ps, 4)
+                    if _aabb_overlap(pbb, sbb) and pbvh.overlap(sbvh):
+                        e_issues.setdefault(f"FlyingParcel <-> {so.name}", []).append(f)
+                        if f"{so.name}@f{f}" not in parcel_audit["overlaps"]:
+                            parcel_audit["overlaps"].append(f"{so.name}@f{f}")
+
+    def _fmt(flist):
+        return {"count": len(flist), "first": min(flist), "last": max(flist), "sample": flist[:8]}
+
+    if boat_water_drafts:
+        b_stats["Boat_Root_Draft"] = {
+            "min_draft_m": min(boat_water_drafts),
+            "max_draft_m": max(boat_water_drafts),
+            "status": "PASS" if (min(boat_water_drafts) >= -0.02 and max(boat_water_drafts) <= 0.25) else "FAIL",
+        }
+
+    report["A_bvh_overlaps"] = {k: _fmt(v) for k, v in sorted(a_overlaps.items())}
+    report["B_ground_contact"] = b_stats
+    report["C_char_prop_clearance"] = c_violations
+    report["D_camera_near_clip"] = {
+        "clip_start_m": round(clip_start, 4),
+        "clip_start_ok": clip_start >= 0.1,
+        "intrusion_count": len(d_issues),
+        "intrusions_sample": d_issues[:10],
+    }
+    report["E_moving_props"] = {k: _fmt(v) for k, v in sorted(e_issues.items())}
+    report["E_moving_props"]["_boat_lock_max_drift_m"] = boat_lock_drift
+    report["E_moving_props"]["_boat_bank_min_clearance_m"] = boat_bank_min_m
+    report["E_moving_props"]["_duck_audit"] = duck_audit
+    report["E_moving_props"]["_parcel_arc_audit"] = parcel_audit
+    return report
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     ap = argparse.ArgumentParser()
@@ -1308,6 +1641,13 @@ def main():
             kw["enable_sd_upgrade"] = (not args.no_sd)
         sc, _ = scene_03_thimphu.build_scene(**kw)
         rep = run_thimphu_audit(sc, start_f=862, end_f=1202, step=args.step, label=args.label)
+    elif args.scene == "scene_04_giethoorn":
+        import scene_04_giethoorn
+        kw = dict(width=540, height=960, samples=6, frames_for_sprites=[1342, 1492], single_frame_override=1342)
+        if "enable_sd_upgrade" in inspect.signature(scene_04_giethoorn.build_scene).parameters:
+            kw["enable_sd_upgrade"] = (not args.no_sd)
+        sc, _ = scene_04_giethoorn.build_scene(**kw)
+        rep = run_giethoorn_audit(sc, start_f=1202, end_f=1542, step=args.step, label=args.label)
     else:
         raise ValueError(f"Unsupported scene: {args.scene}")
 

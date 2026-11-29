@@ -247,6 +247,43 @@ def _build_thimphu_clipping_rows(clip_data: dict) -> list[tuple[str, str, str, s
     ]
 
 
+def _build_giethoorn_clipping_rows(clip_data: dict) -> list[tuple[str, str, str, str, str]]:
+    """Convert Giethoorn check_clipping.py JSON into concise Table A-E rows (Frame | Objek A | Objek B | Penetrasi/Jarak | Status)."""
+    a_ov = clip_data.get("A_bvh_overlaps", {})
+    b_g = clip_data.get("B_ground_contact", {})
+    c_cl = clip_data.get("C_char_prop_clearance", {})
+    d_cam = clip_data.get("D_camera_near_clip", {})
+    e_mv = clip_data.get("E_moving_props", {})
+
+    lock_d = e_mv.get("_boat_lock_max_drift_m", {})
+    ducks = e_mv.get("_duck_audit", {})
+    parc = e_mv.get("_parcel_arc_audit", {})
+    bank_m = e_mv.get("_boat_bank_min_clearance_m", 0.0)
+    draft = b_g.get("Boat_Root_Draft", {})
+
+    boat_char_ov = sum(v["count"] for k, v in a_ov.items() if "Char_raka" in k or "Char_anouk" in k)
+    bridge_ov = sum(v["count"] for k, v in a_ov.items() if "Char_npc_nl" in k)
+    r_err = b_g.get("Char_raka", {}).get("max_abs_err_m", 0.0)
+    a_err = b_g.get("Char_anouk", {}).get("max_abs_err_m", 0.0)
+    b1_err = b_g.get("Char_npc_nl1", {}).get("max_abs_err_m", 0.0)
+    b2_err = b_g.get("Char_npc_nl2", {}).get("max_abs_err_m", 0.0)
+    max_drift = max(lock_d.get("Char_raka", 0.0), lock_d.get("Char_anouk", 0.0))
+
+    dd_ov = len(ducks.get("duck_vs_duck_overlaps", []))
+    db_ov = len(ducks.get("duck_vs_boat_overlaps", []))
+    p_ov = len(parc.get("overlaps", []))
+    bank_ov = sum(v["count"] for k, v in e_mv.items() if isinstance(v, dict) and "count" in v and "BankRetain" in k)
+
+    return [
+        ("1202-1542", "Kaki Raka & Anouk", "Lambung, Dek & Bangku Perahu", f"{boat_char_ov} ov / kaki {max(r_err, a_err):.4f}m, drift {max_drift:.4f}m", "PASS" if boat_char_ov == 0 and max(r_err, a_err) <= 0.008 and max_drift <= 0.001 else "FAIL"),
+        ("1202-1542", "Karakter Jembatan & Tepi", "Papan, Railing & Semak", f"{bridge_ov} ov / C={len(c_cl)} / kaki {max(b1_err, b2_err):.4f}m", "PASS" if bridge_ov == 0 and not c_cl and max(b1_err, b2_err) <= 0.008 else "FAIL"),
+        ("1202-1542", "Bebek (3 Ekor)", "Bebek Lain & Perahu", f"dd={dd_ov}, db={db_ov} (jarak {ducks.get('min_duck_to_duck_m', 0):.2f}m / {ducks.get('min_duck_to_boat_m', 0):.2f}m)", "PASS" if dd_ov == 0 and db_ov == 0 else "FAIL"),
+        ("1478-1508", "Lintasan Surat (Parabola)", "Tepi, Kotak Pos, Pohon & Prop", f"{p_ov} ov (jarak min {parc.get('min_clearance_arc_m', 0):.2f}m)", "PASS" if p_ov == 0 else "FAIL"),
+        ("1202-1542", "Perahu (Boat_Root)", "Tepi Kanal & Permukaan Air", f"tepi {bank_ov} ov ({bank_m:.2f}m), draft {draft.get('min_draft_m', 0):.2f}..{draft.get('max_draft_m', 0):.2f}m", "PASS" if bank_ov == 0 and draft.get("status") == "PASS" else "FAIL"),
+        ("1202-1542", "Kamera (Tes D)", "Near-Clip & Properti Kanal", f"clip {d_cam.get('clip_start_m', 0):.2f}m, intrusi {d_cam.get('intrusion_count', 0)}", "PASS" if d_cam.get("clip_start_ok") and d_cam.get("intrusion_count", 0) == 0 else "FAIL"),
+    ]
+
+
 def _draw_clipping_table(draw: ImageDraw.ImageDraw, x: int, y: int, w: int, rows: list[tuple[str, str, str, str, str]]) -> int:
     """Render clean, readable Clipping Table A-E directly inside verification sheet. Returns bottom Y."""
     f_title = _font(16)
@@ -305,14 +342,20 @@ def main():
     is_diomede = (args.scene == "scene_01_diomede")
     is_coober = (args.scene == "scene_02_coober")
     is_thimphu = (args.scene == "scene_03_thimphu")
-    has_full_tests = is_coober or is_thimphu
+    is_giethoorn = (args.scene == "scene_04_giethoorn")
+    has_full_tests = is_coober or is_thimphu or is_giethoorn
     has_extra = is_diomede or has_full_tests
 
     clip_rows = []
     if has_full_tests and args.clipping_json and os.path.exists(args.clipping_json):
         with open(args.clipping_json, "r", encoding="utf-8") as fh:
             cdata = json.load(fh)
-            clip_rows = _build_coober_clipping_rows(cdata) if is_coober else _build_thimphu_clipping_rows(cdata)
+            if is_coober:
+                clip_rows = _build_coober_clipping_rows(cdata)
+            elif is_thimphu:
+                clip_rows = _build_thimphu_clipping_rows(cdata)
+            else:
+                clip_rows = _build_giethoorn_clipping_rows(cdata)
 
     total_w = pad + cols * (cw + pad) + right_margin
     header_h = 74
@@ -414,7 +457,7 @@ def main():
             ]
             phone_frame = 808
             phone_ts_lbl = "@26.9s"
-        else:  # scene_03_thimphu
+        elif is_thimphu:
             zoom_specs = [
                 (1085, (0.50, 0.54), (0.50, 0.54), "200% CROP TASHI & GAZEBO (BEVEL, KAYU MERAH, EMAS) @36.2s"),
                 (1148, (0.50, 0.54), (0.50, 0.54), "200% CROP TASHI SWAP & TIANG DEPAN BEBAS WAJAH @38.3s"),
@@ -424,6 +467,16 @@ def main():
             ]
             phone_frame = 1148
             phone_ts_lbl = "@38.3s"
+        else:  # scene_04_giethoorn
+            zoom_specs = [
+                (1342, (0.50, 0.20), (0.50, 0.20), "200% CROP AIR FRESNEL, REFLEKSI, TERATAI & RIAK @44.7s"),
+                (1342, (0.50, 0.44), (0.50, 0.44), "200% CROP PERAHU KAYU BASAH, WATERLINE & KAKI @44.7s"),
+                (1342, (0.26, 0.28), (0.26, 0.28), "200% CROP BEBEK TERPISAH RAPI & RIAK AIR @44.7s"),
+                (1492, (0.68, 0.54), (0.68, 0.54), "200% CROP KOTAK POS BIRU (BEVEL/WEAR) & SURAT @49.7s"),
+                (1342, (0.50, 0.68), (0.50, 0.68), "200% CROP JEMBATAN, LAMPU KECIL & SET DRESSING @44.7s"),
+            ]
+            phone_frame = 1492
+            phone_ts_lbl = "@49.7s"
 
         for zf, uv_b, uv_a, ztitle in zoom_specs:
             for c, (tag, uv) in enumerate([("BEFORE", uv_b), ("AFTER", uv_a)]):
@@ -492,7 +545,7 @@ def main():
                              (st["bottom"]["p99"] < 0.92 and st["bottom"]["max"] < 0.97 and st["bottom"]["p1"] > 0.03),
                              "target: p99<0.92, max<0.97, p1>0.03"),
                         ]
-                    else:  # scene_03_thimphu
+                    elif is_thimphu:
                         cards = [
                             (f"LANGIT & BENDERA @{ts:.1f}s (y=0-26%)", st["top"], (130, 195, 255),
                              (st["top"]["p1"] > 0.03),
@@ -503,6 +556,18 @@ def main():
                             (f"ASPAL & MOBIL @{ts:.1f}s (y=68-100%)", st["bottom"], (240, 185, 110),
                              (st["bottom"]["p99"] < 0.92 and st["bottom"]["max"] < 0.97 and st["bottom"]["p1"] > 0.03),
                              "target: p99<0.92, max<0.97, p1>0.03"),
+                        ]
+                    else:  # scene_04_giethoorn
+                        cards = [
+                            (f"LANGIT & POHON @{ts:.1f}s (y=0-26%)", st["top"], (130, 195, 255),
+                             (st["top"]["p1"] > 0.03),
+                             "target: p1>0.03, langit sore hangat"),
+                            (f"PERAHU, AKSI & POS @{ts:.1f}s (y=32-68%)", st["mid"], (115, 230, 170),
+                             (st["mid"]["p1"] > 0.03 and st["mid"]["p99"] < 0.98),
+                             "target: p1>0.03, fokus aksi jelas"),
+                            (f"AIR KANAL & TEPI @{ts:.1f}s (y=68-100%)", st["bottom"], (105, 215, 225),
+                             (st["bottom"]["p99"] < 0.94 and st["bottom"]["p1"] > 0.03),
+                             "target: p99<0.94, p1>0.03, refleksi alami"),
                         ]
                     for ci, (ctitle, cstats, cacc, cok, crule) in enumerate(cards):
                         cx = pad + ci * (card_w + card_gap)
