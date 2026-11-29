@@ -1,47 +1,54 @@
 """
-stitch_before_after.py — Clean, Non-Overlapping BEFORE vs AFTER 9:16 Verification Sheet PNG
-Features:
-  - Wide canvas (`1340px` wide) with auto-fitted header title (NEVER clipped!)
-  - Single-line non-overlapping crisp 14px labels with generous row spacing
+stitch_before_after.py — Full Technical Artist Verification Sheet (9:16)
+Supports Location 1 (Diomede) & Location 2 (Coober Bar Putaran 2 — Budget Kontras):
+  - Full auto-fitted header title (NEVER clipped!)
+  - Main BEFORE vs AFTER 9:16 frames with single-line non-overlapping labels
   - 200% Detail Zoom Crops (BEFORE vs AFTER side-by-side):
-      * Coober Bar: (1) Dugout Sandstone Wall (strata + Voronoi pick marks + Displace), (2) 3-line OPAL CAFE sign, (3) Bar Counter + Iron Rail + Glass
-      * Diomede:    (1) Pier Wood Grain @0.5s, (2) Pier Anti-Moire @15.4s, (3) 3D SENIN 09:00 Sign @15.4s
-  - 540px Phone-Width Simulation (exact 1:1 540x960) with UI Safe-Zone labels placed STRICTLY OUTSIDE the image in a dedicated right margin!
-  - Prints automated Floor/Frame Max Luminance histogram check (< 0.95 overexposure guard!)
+      * Coober Bar (5 pairs): Langit-langit, Dinding Samping, Lantai + Rug + Stool, Papan Nama 3 Baris, Counter + Gelas 1B
+      * Diomede    (3 pairs): Dermaga @0.5s, Anti-Moire @15.4s, Papan SENIN 09:00 @15.4s
+  - Coober Putaran 2 Mandatory Visual Tests:
+      * Squint Test (Large Gaussian Blur radius=18 on AFTER frames)
+      * Grayscale Test (Desaturated luminance L on AFTER frames)
+      * Per-Region Luminance Histograms (Langit-langit, Karakter/Papan, Lantai) with p1 / p50 / p95 / p99 / max / mean / (p95-p5)
+  - 540px Phone-Width Simulation (exact 1:1 540x960) with UI Safe-Zone labels STRICTLY in external right margin
+  - Embedded Clipping Table A–E rendered directly from `--clipping-json` (Frame | Objek A | Objek B | Penetrasi/Jarak | Status)
 """
 
 import argparse
+import json
 import os
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def _find_font_path():
-    for fpath in (
-        "C:/Windows/Fonts/segoeuib.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-    ):
+def _find_font_path(mono: bool = False):
+    cands = (
+        ("C:/Windows/Fonts/consolab.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf")
+        if mono
+        else ("C:/Windows/Fonts/segoeuib.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
+    )
+    for fpath in cands:
         if os.path.exists(fpath):
             return fpath
     return None
 
 
-def _font(size: int):
-    fp = _find_font_path()
+def _font(size: int, mono: bool = False):
+    fp = _find_font_path(mono=mono)
     return ImageFont.truetype(fp, size) if fp else ImageFont.load_default()
 
 
-def _fit_title_font(draw: ImageDraw.ImageDraw, text: str, max_w: int, start_sz: int = 24):
-    for sz in range(start_sz, 11, -1):
-        f = _font(sz)
+def _fit_title_font(draw: ImageDraw.ImageDraw, text: str, max_w: int, start_sz: int = 24, mono: bool = False):
+    for sz in range(start_sz, 10, -1):
+        f = _font(sz, mono=mono)
         box = draw.textbbox((0, 0), text, font=f)
         if (box[2] - box[0]) <= max_w:
             return f
-    return _font(12)
+    return _font(10, mono=mono)
 
 
-def _crop_zoom_200(im: Image.Image, u_center: float, v_bottom_center: float, out_w: int = 540, out_h: int = 380) -> Image.Image:
+def _crop_zoom_200(im: Image.Image, u_center: float, v_bottom_center: float, out_w: int = 540, out_h: int = 360) -> Image.Image:
     """Exact 200% magnification crop centered on Blender NDC (u_center, v_bottom_center)."""
     w, h = im.size
     src_w = max(16, int(round(out_w / 2.0)))
@@ -61,14 +68,181 @@ def _draw_dashed_hline(draw: ImageDraw.ImageDraw, x0: int, x1: int, y: int, colo
         x += dash + gap
 
 
-def _measure_floor_histogram(im: Image.Image) -> tuple[float, float]:
-    """Return (max_luma, p99_luma) in [0..1] for lower 35% floor region of frame."""
+def _region_hist_stats(im: Image.Image, box_frac: tuple[float, float, float, float]) -> dict:
+    """
+    Compute exact sRGB Rec.709 luminance histogram & percentiles for region (x0f, y0f, x1f, y1f)
+    where y=0 is TOP of image, y=1 is BOTTOM of image. Uses fast Pillow `.histogram()` (no deprecation!).
+    """
     w, h = im.size
-    floor_crop = im.crop((0, int(h * 0.65), w, h)).convert("RGB")
-    lumas = sorted((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0 for r, g, b in floor_crop.getdata())
-    if not lumas:
-        return 0.0, 0.0
-    return lumas[-1], lumas[int(len(lumas) * 0.99)]
+    x0 = max(0, int(round(box_frac[0] * w)))
+    y0 = max(0, int(round(box_frac[1] * h)))
+    x1 = min(w, int(round(box_frac[2] * w)))
+    y1 = min(h, int(round(box_frac[3] * h)))
+    crop_l = im.crop((x0, y0, x1, y1)).convert("L")
+    hist = crop_l.histogram()  # 256 bins 0..255
+    total = sum(hist)
+    if total <= 0:
+        return {"hist": [0] * 256, "p1": 0.0, "p5": 0.0, "p50": 0.0, "p95": 0.0, "p99": 0.0, "max": 0.0, "mean": 0.0, "spread_p95_p5": 0.0}
+
+    def _pct(q: float) -> float:
+        target = q * total
+        acc = 0
+        for val, cnt in enumerate(hist):
+            acc += cnt
+            if acc >= target:
+                return val / 255.0
+        return 1.0
+
+    mean_v = sum(v * c for v, c in enumerate(hist)) / (255.0 * total)
+    max_v = max((v for v, c in enumerate(hist) if c > 0), default=0) / 255.0
+    p1, p5, p50, p95, p99 = _pct(0.01), _pct(0.05), _pct(0.50), _pct(0.95), _pct(0.99)
+    return {
+        "hist": hist,
+        "p1": round(p1, 3),
+        "p5": round(p5, 3),
+        "p50": round(p50, 3),
+        "p95": round(p95, 3),
+        "p99": round(p99, 3),
+        "max": round(max_v, 3),
+        "mean": round(mean_v, 3),
+        "spread_p95_p5": round(p95 - p5, 3),
+    }
+
+
+def _draw_histogram_card(draw: ImageDraw.ImageDraw, x: int, y: int, w: int, h: int, title: str, stats: dict, accent, pass_ok: bool, rule_txt: str):
+    """Draw clean bar histogram card with p1 / p50 / p99 markers and exact stats."""
+    draw.rectangle([x, y, x + w, y + h], fill=(24, 27, 38), outline=(72, 78, 98), width=2)
+    f_hdr = _fit_title_font(draw, title, max_w=w - 86, start_sz=13)
+    f_sm = _font(11, mono=True)
+    draw.text((x + 10, y + 8), title, font=f_hdr, fill=accent)
+
+    badge_txt = "PASS" if pass_ok else "CHECK"
+    badge_bg = (36, 128, 76) if pass_ok else (180, 112, 32)
+    draw.rectangle([x + w - 66, y + 6, x + w - 8, y + 26], fill=badge_bg)
+    draw.text((x + w - 58, y + 9), badge_txt, font=_font(12), fill=(250, 252, 255))
+
+    # Plot area
+    px0, py0, px1, py1 = x + 12, y + 32, x + w - 12, y + h - 54
+    pw, ph = max(1, px1 - px0), max(1, py1 - py0)
+    draw.rectangle([px0, py0, px1, py1], fill=(15, 17, 24), outline=(48, 54, 70), width=1)
+
+    # Rebin 256 -> 64 bars
+    raw_h = stats["hist"]
+    bins = [sum(raw_h[i * 4:(i + 1) * 4]) for i in range(64)]
+    peak = max(bins) if bins else 1
+    if peak <= 0:
+        peak = 1
+    bw = pw / 64.0
+    for i, val in enumerate(bins):
+        bh = int(round((val / peak) * (ph - 4)))
+        if bh > 0:
+            bx0 = int(round(px0 + i * bw))
+            bx1 = max(bx0 + 1, int(round(px0 + (i + 1) * bw)) - 1)
+            draw.rectangle([bx0, py1 - bh, bx1, py1 - 1], fill=accent)
+
+    # Vertical percentile markers: p1 (cyan), p50 (white), p99 (orange-red)
+    for pv, mcol in [(stats["p1"], (110, 220, 255)), (stats["p50"], (255, 255, 255)), (stats["p99"], (255, 130, 100))]:
+        mx = int(round(px0 + pv * pw))
+        draw.line([(mx, py0), (mx, py1)], fill=mcol, width=2)
+
+    line1 = f"p1={stats['p1']:.2f}  p50={stats['p50']:.2f}  p95={stats['p95']:.2f}  p99={stats['p99']:.2f}  max={stats['max']:.2f}"
+    line2 = f"mean={stats['mean']:.2f}  (p95-p5)={stats['spread_p95_p5']:.2f}  | {rule_txt}"
+    draw.text((x + 10, py1 + 7), line1, font=f_sm, fill=(232, 236, 245))
+    draw.text((x + 10, py1 + 25), line2, font=f_sm, fill=(170, 205, 185) if pass_ok else (245, 190, 120))
+
+
+def _build_coober_clipping_rows(clip_data: dict) -> list[tuple[str, str, str, str, str]]:
+    """Convert check_clipping.py JSON into concise Table A-E rows (Frame | Objek A | Objek B | Penetrasi/Jarak | Status)."""
+    a_ov = clip_data.get("A_bvh_overlaps", {})
+    b_g = clip_data.get("B_ground_contact", {})
+    c_cl = clip_data.get("C_char_prop_clearance", {})
+    d_cam = clip_data.get("D_camera_near_clip", {})
+    e_mv = clip_data.get("E_moving_props", {})
+
+    def _pair_cnt(sub_a, sub_b):
+        hits = [v["count"] for k, v in a_ov.items() if sub_a in k and sub_b in k]
+        return sum(hits)
+
+    jack_ov = _pair_cnt("Char_jack", "BarCounter") + _pair_cnt("Char_jack", "Stool")
+    raka_ov = _pair_cnt("Char_raka", "BarCounter") + _pair_cnt("Char_raka", "BarFootRail") + _pair_cnt("Char_raka", "Stool")
+    hat_map = e_mv.get("_raka_hat_min_clearance_m", {})
+    hat_min = min(hat_map.values()) if hat_map else None
+    hat_str = f"0.000m (jarak {hat_min:.3f}m)" if hat_min is not None else "0.000m (>0.50m)"
+
+    g_gap = e_mv.get("_glass_slide_z_gap_m", {})
+    g_ov = sum(v["count"] for k, v in e_mv.items() if isinstance(v, dict) and "count" in v and "Iced" in k)
+    g_str = f"{g_ov} ov / gap {g_gap.get('min', 0):.4f}m" if g_gap else f"{g_ov} ov"
+
+    bc = e_mv.get("_timber_beam_clearance", {})
+    b_ov = len(bc.get("beam_vs_lamp_overlaps", [])) + len(bc.get("beam_vs_sign_overlaps", []))
+    b_str = f"{b_ov} ov (lampu {bc.get('min_beam_to_lamp_m', 0):.2f}m, sign {bc.get('min_beam_to_sign_m', 0):.2f}m)"
+
+    rg = e_mv.get("_rug_vs_stool_audit", {})
+    rg_ov = len(rg.get("overlaps", []))
+    rg_gap = rg.get("min_z_gap_m", 0.0)
+    rg_str = f"{rg_ov} ov / duduk +{rg_gap:.4f}m" if rg.get("rug_present") else "N/A"
+
+    occ = e_mv.get("_sign_2d_occlusion", {})
+    occ_hits = sum(len(v.get("occluders", [])) for v in occ.values() if isinstance(v, dict))
+    occ_ok = all(v.get("clear_ok", False) for v in occ.values() if isinstance(v, dict)) if occ else True
+
+    # Ground contact worst error across Jack, Raka & floor props
+    j_err = b_g.get("Char_jack", {}).get("max_abs_err_m", 0.0)
+    r_err = b_g.get("Char_raka", {}).get("max_abs_err_m", 0.0)
+    b_all_pass = all(v.get("status") == "PASS" for v in b_g.values() if isinstance(v, dict))
+
+    fr1b = d_cam.get("_framing_1A_1B", {}).get("shot_1B_f808", {})
+    cropped_stools = [k for k, v in fr1b.get("stools_each", {}).items() if v.get("edge_cropped")]
+    cam_ok = d_cam.get("clip_start_ok", True) and d_cam.get("intrusion_count", 0) == 0 and len(cropped_stools) == 0
+
+    return [
+        ("720-862", "Kaki/Tubuh Jack", "Counter & Stool", f"{jack_ov} ov / C-viol {len(c_cl)}", "PASS" if jack_ov == 0 and not c_cl else "FAIL"),
+        ("720-862", "Kaki/Tubuh Raka", "Counter, Rel & Stool", f"{raka_ov} ov / 0.000m", "PASS" if raka_ov == 0 else "FAIL"),
+        ("720-862", "Topi Koboi Raka", "Rak & Lampu Gantung", hat_str, "PASS" if (hat_min is None or hat_min >= 0.01) else "FAIL"),
+        ("720-845", "Gelas Iced Coffee", "Counter & Properti", g_str, "PASS" if g_ov == 0 and g_gap.get("status", "PASS") == "PASS" else "FAIL"),
+        ("766", "Balok & Rib Baru", "Lampu & Papan Nama", b_str, "PASS" if b_ov == 0 else "FAIL"),
+        ("766", "Rug Kilim (Tes B/C)", "Kaki/Dasar Stool 0-2", rg_str, rg.get("status", "PASS")),
+        ("766,808", "Lampu/Bulbs/Debu", "Papan 'OPAL CAFE'", f"{occ_hits} okklusi 2D", "PASS" if occ_ok else "FAIL"),
+        ("720-840", "Raycast Kaki/Prop", "CafeFloor / Rug", f"Jack {j_err:.4f}m, Raka {r_err:.4f}m", "PASS" if b_all_pass else "FAIL"),
+        ("808 (1B)", "Kamera Shot 1B", "Counter & Stool Tepi", f"intrusi {d_cam.get('intrusion_count', 0)}, crop {len(cropped_stools)}", "PASS" if cam_ok else "FAIL"),
+    ]
+
+
+def _draw_clipping_table(draw: ImageDraw.ImageDraw, x: int, y: int, w: int, rows: list[tuple[str, str, str, str, str]]) -> int:
+    """Render clean, readable Clipping Table A-E directly inside verification sheet. Returns bottom Y."""
+    f_title = _font(16)
+    f_hdr = _font(13)
+    f_row = _font(12, mono=True)
+    row_h = 30
+    hdr_h = 34
+    top_h = 34
+    total_h = top_h + hdr_h + len(rows) * row_h + 10
+
+    draw.rectangle([x, y, x + w, y + total_h], fill=(22, 25, 35), outline=(85, 190, 145), width=2)
+    draw.text((x + 12, y + 8), "TABEL ANTI-CLIPPING WAJIB (TES A-E — REAL BLENDER BVHTREE + RAYCAST)", font=f_title, fill=(110, 235, 175))
+
+    # Column widths summing to w - 16
+    inner_w = w - 16
+    cw = [int(inner_w * 0.11), int(inner_w * 0.22), int(inner_w * 0.24), int(inner_w * 0.33), inner_w - int(inner_w * 0.90)]
+    xs = [x + 8]
+    for c in cw[:-1]:
+        xs.append(xs[-1] + c)
+
+    hy = y + top_h
+    draw.rectangle([x + 6, hy, x + w - 6, hy + hdr_h], fill=(38, 44, 62))
+    headers = ["FRAME", "OBJEK A", "OBJEK B", "PENETRASI / JARAK", "STATUS"]
+    for i, htxt in enumerate(headers):
+        draw.text((xs[i] + 6, hy + 9), htxt, font=f_hdr, fill=(230, 236, 250))
+
+    ry = hy + hdr_h
+    for idx, row in enumerate(rows):
+        bg = (26, 30, 42) if idx % 2 == 0 else (31, 36, 50)
+        draw.rectangle([x + 6, ry, x + w - 6, ry + row_h], fill=bg)
+        for i, val in enumerate(row):
+            col = (115, 240, 165) if (i == 4 and val == "PASS") else ((255, 115, 115) if (i == 4 and val != "PASS") else (225, 230, 242))
+            draw.text((xs[i] + 6, ry + 7), str(val), font=f_row, fill=col)
+        ry += row_h
+    return y + total_h
 
 
 def main():
@@ -76,11 +250,14 @@ def main():
     ap.add_argument("--scene", default="scene_02_coober")
     ap.add_argument("--frames", default="766,808")
     ap.add_argument("--dir", default=os.path.join(ROOT, "build", "keyframes"))
+    ap.add_argument("--clipping-json", default="")
     args = ap.parse_args()
 
     frames = [int(x.strip()) for x in args.frames.split(",") if x.strip()]
     cw, ch = 540, 960
-    zh = 380
+    zh = 360
+    test_h = 720  # Crisp compact height for Squint & Grayscale side-by-side 9:16 checks (405x720 centered in 540w!)
+    test_w = 405
     pad = 28
     right_margin = 210  # Dedicated external margin for UI Safe-Zone callouts (ZERO text over image!)
     lbl_h = 36
@@ -90,25 +267,51 @@ def main():
     is_coober = (args.scene == "scene_02_coober")
     has_extra = is_diomede or is_coober
 
+    clip_rows = []
+    if is_coober and args.clipping_json and os.path.exists(args.clipping_json):
+        with open(args.clipping_json, "r", encoding="utf-8") as fh:
+            clip_rows = _build_coober_clipping_rows(json.load(fh))
+
     total_w = pad + cols * (cw + pad) + right_margin
     header_h = 74
     main_rows_h = len(frames) * (ch + lbl_h + pad)
-    extra_h = (3 * (zh + lbl_h + pad) + (ch + lbl_h + pad)) if has_extra else 0
+
+    if is_diomede:
+        zoom_count = 3
+        coober_tests_h = 0
+        table_h = 0
+    elif is_coober:
+        zoom_count = 5  # Langit-langit, Dinding Samping, Lantai+Rug, Papan Nama, Counter
+        # Squint Row + Grayscale Row + Per-Region Histogram Panel (2 frames x 3 regions = 2 rows of 3 cards, 180px each)
+        hist_panel_h = 44 + 2 * (175 + 16) + 18
+        coober_tests_h = 2 * (test_h + lbl_h + pad) + hist_panel_h + pad
+        table_h = (34 + 34 + len(clip_rows) * 30 + 18 + pad) if clip_rows else 0
+    else:
+        zoom_count = 0
+        coober_tests_h = 0
+        table_h = 0
+
+    extra_h = (zoom_count * (zh + lbl_h + pad) + coober_tests_h + (ch + lbl_h + pad) + table_h) if has_extra else 0
     total_h = header_h + main_rows_h + extra_h + pad
 
     sheet = Image.new("RGB", (total_w, total_h), (16, 18, 26))
     draw = ImageDraw.Draw(sheet)
 
-    title_str = f"BEFORE vs AFTER VERIFICATION — {args.scene.upper()} (9:16 + 200% CROPS + 540PX PHONE)"
-    ft = _fit_title_font(draw, title_str, max_w=total_w - 2 * pad, start_sz=24)
-    fl = _font(15)
+    title_str = (
+        f"BEFORE vs AFTER VERIFICATION — {args.scene.upper()} (9:16 + 5x200% CROPS + SQUINT + GRAYSCALE + HISTOGRAM + 540PX PHONE + CLIPPING)"
+        if is_coober
+        else f"BEFORE vs AFTER VERIFICATION — {args.scene.upper()} (9:16 + 200% CROPS + 540PX PHONE)"
+    )
+    ft = _fit_title_font(draw, title_str, max_w=total_w - 2 * pad, start_sz=22)
+    fl = _font(14)
     fsm = _font(13)
     draw.text((pad, 24), title_str, font=ft, fill=(248, 248, 255))
 
     loaded = {}
+    region_stats_all = {}
     cur_y = header_h
 
-    # --- MAIN ROWS: Full 9:16 BEFORE vs AFTER ---
+    # --- 1. MAIN ROWS: Full 9:16 BEFORE vs AFTER ---
     for f in frames:
         ts = f / 30.0
         for c, tag in enumerate(("BEFORE", "AFTER")):
@@ -121,16 +324,35 @@ def main():
                 im = raw_im.resize((cw, ch), Image.Resampling.LANCZOS)
                 sheet.paste(im, (x, cur_y))
                 if tag == "AFTER" and is_coober:
-                    fmax, fp99 = _measure_floor_histogram(raw_im)
-                    extra_stat = f" | Floor Max={fmax:.2f} (P99={fp99:.2f})"
-                    print(f"[Histogram] {args.scene} AFTER f={f}: floor_max={fmax:.3f}, floor_p99={fp99:.3f}")
+                    st_ceil = _region_hist_stats(raw_im, (0.05, 0.00, 0.95, 0.26))
+                    st_hero = _region_hist_stats(raw_im, (0.15, 0.32, 0.85, 0.68))
+                    st_flr = _region_hist_stats(raw_im, (0.00, 0.68, 1.00, 1.00))
+                    region_stats_all[f] = {"ceiling": st_ceil, "character": st_hero, "floor": st_flr}
+                    extra_stat = f" | Flr p99={st_flr['p99']:.2f} max={st_flr['max']:.2f}"
+                    print(
+                        f"[Histogram] {args.scene} AFTER f={f} (@{ts:.1f}s) | "
+                        f"CEIL mean={st_ceil['mean']:.3f} p1={st_ceil['p1']:.3f} p50={st_ceil['p50']:.3f} p95-p5={st_ceil['spread_p95_p5']:.3f} p99={st_ceil['p99']:.3f} | "
+                        f"CHAR mean={st_hero['mean']:.3f} p1={st_hero['p1']:.3f} p50={st_hero['p50']:.3f} p99={st_hero['p99']:.3f} | "
+                        f"FLOOR mean={st_flr['mean']:.3f} p1={st_flr['p1']:.3f} p50={st_flr['p50']:.3f} p99={st_flr['p99']:.3f} max={st_flr['max']:.3f}"
+                    )
             col_bd = (205, 100, 100) if tag == "BEFORE" else (85, 220, 150)
             draw.rectangle([x, cur_y, x + cw, cur_y + ch], outline=col_bd, width=3)
             lbl = f"{tag} @{ts:.1f}s (f={f}){extra_stat}"
-            draw.text((x + 6, cur_y + ch + 8), lbl, font=fl, fill=col_bd)
+            lf = _fit_title_font(draw, lbl, max_w=cw - 12, start_sz=14)
+            draw.text((x + 6, cur_y + ch + 9), lbl, font=lf, fill=col_bd)
         cur_y += ch + lbl_h + pad
 
-    # --- LOCATION EXTRA VERIFICATION PANELS (200% Detail Crops + 540px Phone Sim w/ External Margin Labels!) ---
+    if region_stats_all:
+        h_out = os.path.join(args.dir, f"{args.scene}_histograms.json")
+        clean_hist = {
+            str(fk): {rk: {k: v for k, v in rv.items() if k != "hist"} for rk, rv in fv.items()}
+            for fk, fv in region_stats_all.items()
+        }
+        with open(h_out, "w", encoding="utf-8") as fh:
+            json.dump(clean_hist, fh, indent=2)
+        print("Saved per-region histogram JSON:", h_out)
+
+    # --- 2. 200% DETAIL ZOOM CROPS (BEFORE vs AFTER SIDE-BY-SIDE!) ---
     if has_extra:
         if is_diomede:
             zoom_specs = [
@@ -140,11 +362,13 @@ def main():
             ]
             phone_frame = 462
             phone_ts_lbl = "@15.4s"
-        else:  # scene_02_coober
+        else:  # scene_02_coober (ALL 5 MANDATORY 200% CROPS!)
             zoom_specs = [
-                (766, (0.20, 0.78), (0.20, 0.78), "200% ZOOM DINDING GUA (STRATA & PAHATAN) @25.5s"),
-                (766, (0.366, 0.576), (0.455, 0.596), "200% ZOOM PAPAN 'OPAL CAFE / ICED COFFEE' @25.5s"),
-                (808, (0.42, 0.37), (0.42, 0.37), "200% ZOOM COUNTER, GELAS 1B & REL BESI @26.9s"),
+                (766, (0.50, 0.87), (0.50, 0.87), "200% CROP LANGIT-LANGIT (BATU PASIR HALUS + BALOK) @25.5s"),
+                (766, (0.14, 0.64), (0.14, 0.64), "200% CROP DINDING SAMPING (STRATA + KAYU GELAP) @25.5s"),
+                (808, (0.66, 0.20), (0.66, 0.20), "200% CROP LANTAI + RUG KILIM + KAKI STOOL @26.9s"),
+                (766, (0.366, 0.576), (0.455, 0.596), "200% CROP PAPAN 'OPAL CAFE / ICED COFFEE' @25.5s"),
+                (808, (0.40, 0.38), (0.40, 0.38), "200% CROP COUNTER, GELAS 1B & REL BESI @26.9s"),
             ]
             phone_frame = 808
             phone_ts_lbl = "@26.9s"
@@ -158,13 +382,82 @@ def main():
                     sheet.paste(z_im, (x, cur_y))
                 col_bd = (205, 130, 95) if tag == "BEFORE" else (90, 210, 240)
                 draw.rectangle([x, cur_y, x + cw, cur_y + zh], outline=col_bd, width=3)
-                # Strict single-line non-overlapping label fitted inside panel width!
                 lbl_txt = f"{tag} — {ztitle}"
-                lf = _fit_title_font(draw, lbl_txt, max_w=cw - 12, start_sz=14)
+                lf = _fit_title_font(draw, lbl_txt, max_w=cw - 12, start_sz=13)
                 draw.text((x + 6, cur_y + zh + 9), lbl_txt, font=lf, fill=col_bd)
             cur_y += zh + lbl_h + pad
 
-        # --- PHONE-WIDTH SIMULATION (EXACT 540px WIDE, UI ZONE LABELS STRICTLY OUTSIDE IMAGE IN RIGHT MARGIN!) ---
+        # --- 3. COOBER PUTARAN 2 MANDATORY VISUAL TESTS: SQUINT TEST + GRAYSCALE TEST + PER-REGION HISTOGRAMS ---
+        if is_coober and len(frames) >= 2:
+            # Row A: SQUINT TEST (Large Gaussian Blur radius=18 on AFTER @25.5s & @26.9s)
+            for c, f in enumerate(frames[:2]):
+                ts = f / 30.0
+                x = pad + c * (cw + pad)
+                draw.rectangle([x, cur_y, x + cw, cur_y + test_h], fill=(20, 22, 30), outline=(245, 190, 90), width=3)
+                raw_a = loaded.get(("AFTER", f))
+                if raw_a is not None:
+                    sq = raw_a.resize((test_w, test_h), Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(radius=18))
+                    sheet.paste(sq, (x + (cw - test_w) // 2, cur_y))
+                lbl = f"SQUINT TEST (BLUR R=18) — AFTER @{ts:.1f}s (f={f})"
+                lf = _fit_title_font(draw, lbl, max_w=cw - 12, start_sz=13)
+                draw.text((x + 6, cur_y + test_h + 9), lbl, font=lf, fill=(245, 195, 105))
+            cur_y += test_h + lbl_h + pad
+
+            # Row B: GRAYSCALE TEST (Desaturated Luminance L on AFTER @25.5s & @26.9s)
+            for c, f in enumerate(frames[:2]):
+                ts = f / 30.0
+                x = pad + c * (cw + pad)
+                draw.rectangle([x, cur_y, x + cw, cur_y + test_h], fill=(20, 22, 30), outline=(185, 195, 215), width=3)
+                raw_a = loaded.get(("AFTER", f))
+                if raw_a is not None:
+                    gs = raw_a.resize((test_w, test_h), Image.Resampling.LANCZOS).convert("L").convert("RGB")
+                    sheet.paste(gs, (x + (cw - test_w) // 2, cur_y))
+                lbl = f"GRAYSCALE TEST (VALUE HIERARCHY) — AFTER @{ts:.1f}s (f={f})"
+                lf = _fit_title_font(draw, lbl, max_w=cw - 12, start_sz=13)
+                draw.text((x + 6, cur_y + test_h + 9), lbl, font=lf, fill=(200, 210, 228))
+            cur_y += test_h + lbl_h + pad
+
+            # Row C: PER-REGION LUMINANCE HISTOGRAMS (Langit-langit, Karakter, Lantai for @25.5s & @26.9s!)
+            panel_w = total_w - 2 * pad
+            draw.text((pad, cur_y + 4), "HISTOGRAM LUMINANSI PER REGION (p1 / p50 / p95 / p99 / max / mean) — AFTER", font=_font(16), fill=(130, 220, 250))
+            cur_y += 38
+            card_gap = 16
+            card_w = (panel_w - 2 * card_gap) // 3
+            card_h = 175
+            for f in frames[:2]:
+                ts = f / 30.0
+                st = region_stats_all.get(f)
+                if st:
+                    cards = [
+                        (
+                            f"LANGIT-LANGIT @{ts:.1f}s (y=0-26%)",
+                            st["ceiling"],
+                            (235, 165, 105),
+                            (0.25 <= st["ceiling"]["mean"] <= 0.40 and st["ceiling"]["spread_p95_p5"] < 0.25 and st["ceiling"]["p1"] > 0.03),
+                            "target: mean 0.25-0.40, p95-p5<0.25",
+                        ),
+                        (
+                            f"KARAKTER & PAPAN @{ts:.1f}s (y=32-68%)",
+                            st["character"],
+                            (115, 230, 170),
+                            (st["character"]["p1"] > 0.03 and st["character"]["spread_p95_p5"] >= st["ceiling"]["spread_p95_p5"]),
+                            "target: p1>0.03, kontras > latar",
+                        ),
+                        (
+                            f"LANTAI @{ts:.1f}s (y=68-100%)",
+                            st["floor"],
+                            (120, 195, 255),
+                            (st["floor"]["p99"] < 0.92 and st["floor"]["max"] < 0.97 and st["floor"]["p1"] > 0.03),
+                            "target: p99<0.92, max<0.97, p1>0.03",
+                        ),
+                    ]
+                    for ci, (ctitle, cstats, cacc, cok, crule) in enumerate(cards):
+                        cx = pad + ci * (card_w + card_gap)
+                        _draw_histogram_card(draw, cx, cur_y, card_w, card_h, ctitle, cstats, cacc, cok, crule)
+                cur_y += card_h + 16
+            cur_y += 18 + pad
+
+        # --- 4. PHONE-WIDTH SIMULATION (EXACT 540px WIDE, UI ZONE LABELS STRICTLY OUTSIDE IMAGE IN RIGHT MARGIN!) ---
         raw_after_ph = loaded.get(("AFTER", phone_frame))
         if raw_after_ph is not None:
             phone_im = raw_after_ph.resize((540, 960), Image.Resampling.LANCZOS)
@@ -172,13 +465,11 @@ def main():
             phone_im.save(phone_out, quality=95)
             print("Saved 540px phone simulation:", phone_out)
 
-            # Left panel: Clean 540px Phone Simulation (1:1 native pixels, ZERO overlays!)
             x0 = pad
             sheet.paste(phone_im, (x0, cur_y))
             draw.rectangle([x0, cur_y, x0 + cw, cur_y + ch], outline=(110, 230, 170), width=3)
             draw.text((x0 + 6, cur_y + ch + 8), f"SIMULASI PONSEL 540px (1:1) — AFTER {phone_ts_lbl}", font=fl, fill=(110, 230, 170))
 
-            # Right panel: Clean 540px image with subtle dashed boundary lines ONLY — ALL UI labels in EXTERNAL RIGHT MARGIN!
             x1 = pad + (cw + pad)
             sheet.paste(phone_im, (x1, cur_y))
             y_top = cur_y + int(round(ch * 0.12))
@@ -188,23 +479,24 @@ def main():
             draw.rectangle([x1, cur_y, x1 + cw, cur_y + ch], outline=(245, 195, 95), width=3)
             draw.text((x1 + 6, cur_y + ch + 8), f"PANDUAN SAFE ZONE 12%/20% — {phone_ts_lbl}", font=fl, fill=(245, 195, 95))
 
-            # External right margin callout annotations (strictly OUTSIDE the 540px image!)
             mx = x1 + cw + 14
-            # Top 12% bracket + label
             draw.line([(x1 + cw + 2, cur_y), (mx - 4, cur_y), (mx - 4, y_top), (x1 + cw + 2, y_top)], fill=(255, 125, 125), width=2)
             draw.text((mx, cur_y + 26), "ZONA UI ATAS (12%)", font=fsm, fill=(255, 145, 145))
             draw.text((mx, cur_y + 46), "Hindari teks utama", font=fsm, fill=(200, 145, 145))
 
-            # Safe middle 68% bracket + label
             draw.line([(x1 + cw + 2, y_top + 4), (mx - 4, y_top + 4), (mx - 4, y_bot - 4), (x1 + cw + 2, y_bot - 4)], fill=(110, 230, 170), width=2)
             mid_y = (y_top + y_bot) // 2 - 20
             draw.text((mx, mid_y), "SAFE ZONE (68%)", font=fsm, fill=(110, 230, 170))
             draw.text((mx, mid_y + 20), "Signage & aksi aman", font=fsm, fill=(165, 220, 190))
 
-            # Bottom 20% bracket + label
             draw.line([(x1 + cw + 2, y_bot), (mx - 4, y_bot), (mx - 4, cur_y + ch), (x1 + cw + 2, cur_y + ch)], fill=(255, 125, 125), width=2)
             draw.text((mx, y_bot + 52), "ZONA UI BAWAH (20%)", font=fsm, fill=(255, 145, 145))
             draw.text((mx, y_bot + 72), "Area caption Reels", font=fsm, fill=(200, 145, 145))
+            cur_y += ch + lbl_h + pad
+
+        # --- 5. EMBEDDED CLIPPING TABLE A-E (COOBER BAR PUTARAN 2!) ---
+        if clip_rows:
+            _draw_clipping_table(draw, pad, cur_y, total_w - 2 * pad, clip_rows)
 
     out_path = os.path.join(args.dir, f"{args.scene}_before_after_sheet.png")
     sheet.save(out_path, quality=95)

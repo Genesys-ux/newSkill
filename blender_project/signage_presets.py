@@ -28,6 +28,8 @@ from style_engine import (
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROJECT_FONT_PATH = os.path.join(ROOT, "assets", "fonts", "LilitaOne-Regular.ttf")
+FREDOKA_BOLD_PATH = os.path.join(ROOT, "assets", "fonts", "Fredoka-700.ttf")
+FREDOKA_MED_PATH = os.path.join(ROOT, "assets", "fonts", "Fredoka-500.ttf")
 
 # Unified Project Signage Presets (Applied ONE LOCATION AT A TIME per schedule!)
 SIGNAGE_PRESETS = {
@@ -57,22 +59,24 @@ SIGNAGE_PRESETS = {
         "text_roughness": 0.24,
         "text_emit": 0.22,
     },
-    # Location 2 (Coober Bar) — 3-line hierarchical signage (OPAL CAFE main + ICED COFFEE / ESPRESSO sublines)
+    # Location 2 (Coober Bar) — 3-line hierarchical signage: SAME family (Fredoka OFL), Bold headline + Medium sublines!
     "coober_opal_cafe": {
         "text": "OPAL CAFE",
         "sublines": ["ICED COFFEE", "ESPRESSO"],
-        "text_top_hex": "#FFF9D2",
-        "text_bot_hex": "#F4B424",
-        "sub_top_hex": "#FFF5DE",
-        "sub_bot_hex": "#E8CE9E",
-        "outline_hex": "#1B0D06",       # Deep espresso outline
-        "board_hex": "#23140E",         # Dark roasted ironstone board (contrast > 12:1!)
-        "frame_hex": "#9E5B30",         # Burnished copper/timber beveled frame
-        "rivet_hex": "#E0B24E",
-        "board_roughness": 0.68,
-        "frame_roughness": 0.42,
-        "text_roughness": 0.24,
-        "text_emit": 0.24,
+        "font_path": FREDOKA_BOLD_PATH,
+        "sub_font_path": FREDOKA_MED_PATH,
+        "text_top_hex": "#FFF9D6",
+        "text_bot_hex": "#F4BA2E",
+        "sub_top_hex": "#FFF5E0",
+        "sub_bot_hex": "#EAD2A6",
+        "outline_hex": "#1A0D07",       # Deep espresso outline
+        "board_hex": "#21130D",         # Deep dark ironstone board (high contrast > 12:1!)
+        "frame_hex": "#8F542E",         # Burnished warm copper/timber beveled frame
+        "rivet_hex": "#D8AA4C",
+        "board_roughness": 0.72,
+        "frame_roughness": 0.46,
+        "text_roughness": 0.28,
+        "text_emit": 0.30,
     },
     # Prepared preset for Location 6 (Outro) — DO NOT apply until Outro's turn!
     "outro_fakta_gila": {
@@ -91,9 +95,9 @@ SIGNAGE_PRESETS = {
 }
 
 
-def load_project_font():
-    """Load the single project-wide OFL rounded-bold font (Lilita One)."""
-    abs_path = os.path.abspath(PROJECT_FONT_PATH)
+def load_project_font(font_path: str | None = None):
+    """Load a project OFL display font (defaults to Lilita One; supports Fredoka Bold / Medium)."""
+    abs_path = os.path.abspath(font_path or PROJECT_FONT_PATH)
     if not os.path.exists(abs_path):
         raise FileNotFoundError(f"Project OFL font missing: {abs_path}")
     for fnt in bpy.data.fonts:
@@ -304,7 +308,8 @@ def build_sd_3d_sign(
     cfg = SIGNAGE_PRESETS[preset_key]
     text_str = text_override if text_override is not None else cfg["text"]
     sublines = cfg.get("sublines", []) if text_override is None else []
-    fnt = load_project_font()
+    fnt = load_project_font(cfg.get("font_path"))
+    sub_fnt = load_project_font(cfg.get("sub_font_path")) if cfg.get("sub_font_path") else fnt
     rm_solid = "DITHERED"
 
     root = bpy.data.objects.new(name, None)
@@ -313,9 +318,9 @@ def build_sd_3d_sign(
     root.scale = (scale, scale, scale)
     col.objects.link(root)
 
-    def _make_font_curve(tag, body, fsz, extrude, bevel_d, bevel_res, offset, line_sp=1.08):
+    def _make_font_curve(tag, body, fsz, extrude, bevel_d, bevel_res, offset, line_sp=1.08, font_obj=None):
         fc = bpy.data.curves.new(type="FONT", name=f"{name}_{tag}_fc")
-        fc.font = fnt
+        fc.font = font_obj or fnt
         fc.body = body
         fc.align_x = "CENTER"
         fc.align_y = "CENTER"
@@ -362,9 +367,9 @@ def build_sd_3d_sign(
     if sublines:
         sub_body = "\n".join(sublines)
         sub_fsz = font_size * 0.50
-        fc_sf = _make_font_curve("sfill", sub_body, sub_fsz, extrude=0.009, bevel_d=0.0015, bevel_res=3, offset=0.0, line_sp=1.18)
+        fc_sf = _make_font_curve("sfill", sub_body, sub_fsz, extrude=0.009, bevel_d=0.0015, bevel_res=3, offset=0.0, line_sp=1.18, font_obj=sub_fnt)
         sub_txt_obj = _convert_font_curve_to_mesh(f"{name}_SubTextMesh", fc_sf, col)
-        fc_so = _make_font_curve("sout", sub_body, sub_fsz, extrude=0.008, bevel_d=0.0012, bevel_res=2, offset=0.013, line_sp=1.18)
+        fc_so = _make_font_curve("sout", sub_body, sub_fsz, extrude=0.008, bevel_d=0.0012, bevel_res=2, offset=0.013, line_sp=1.18, font_obj=sub_fnt)
         sub_out_obj = _convert_font_curve_to_mesh(f"{name}_SubOutlineMesh", fc_so, col)
         sxs = [v.co.x for v in sub_out_obj.data.vertices]
         sys_ = [v.co.y for v in sub_out_obj.data.vertices]

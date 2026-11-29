@@ -641,11 +641,13 @@ def run_coober_audit(scene, start_f=720, end_f=862, step=2, label="AFTER"):
                         # Seated sofa patrons sit at floor_z + 0.16 intentionally unless grounded on floor
                         rec["status"] = "PASS" if abs(best_dz) <= 0.005 else "FAIL"
 
-            # Check grounded floor-resting furniture (bar stools, counter base, foreground bag/crate/plant bases) on floor at f=766
+            # Check grounded floor-resting furniture & kilim rug vs stools at f=766
             if f == 766:
+                rug_obj = next((o for o in all_meshes if o.name == "SD_FloorRug_Bar" and not _is_hidden(o)), None)
                 floor_rest_names = (
                     "BarStoolBase_", "SD_BarStoolBase_", "BarCounterBase", "SD_BarCounterBase",
-                    "SD_FG_PottedPlant", "SD_FG_ExplorerBagBody", "SD_FG_OpalCrate",
+                    "SD_FloorRug_Bar", "SD_FG_PottedPlant", "SD_FG_ExplorerBagBody",
+                    "SD_FG_OpalCrate", "SD_FG_CoffeeSackBody",
                 )
                 for fo in all_meshes:
                     if _is_hidden(fo):
@@ -654,8 +656,10 @@ def run_coober_audit(scene, start_f=720, end_f=862, step=2, label="AFTER"):
                         fbb = _world_bbox(fo, dg)
                         if fbb and floor_objs:
                             cx, cy = (fbb[0].x + fbb[1].x) * 0.5, (fbb[0].y + fbb[1].y) * 0.5
+                            # Stools sitting atop SD_FloorRug_Bar check nearest supporting top surface (rug or floor)!
+                            sup_cands = ([rug_obj] if (rug_obj is not None and fo.name.startswith("SD_BarStoolBase_")) else []) + list(floor_objs)
                             best_dz, best_sn = None, None
-                            for sup in floor_objs:
+                            for sup in sup_cands:
                                 es = sup.evaluated_get(dg)
                                 inv = es.matrix_world.inverted()
                                 hit, loc, _, _ = es.ray_cast(inv @ Vector((cx, cy, fbb[0].z + 1.5)), (inv.to_3x3() @ Vector((0, 0, -1))).normalized())
@@ -754,10 +758,10 @@ def run_coober_audit(scene, start_f=720, end_f=862, step=2, label="AFTER"):
             "status": "PASS" if (min(glass_slide_gaps) >= 0.0 and max(glass_slide_gaps) <= 0.008) else "FAIL",
         }
 
-    # Timber ceiling beams vs pendant lamps & OPAL CAFE sign + 2D screen occlusion check (Butir 2 & 3!)
+    # Timber ceiling beams + curved ceiling ribs vs pendant lamps & OPAL CAFE sign + Rug vs Stools + 2D screen occlusion check!
     scene.frame_set(766)
     dg766 = bpy.context.evaluated_depsgraph_get()
-    beam_objs = [o for o in all_meshes if o.name.startswith("SD_CaveTimber") and not _is_hidden(o)]
+    beam_objs = [o for o in all_meshes if o.name.startswith(("SD_CaveTimber", "SD_CaveCeilingRib_")) and not _is_hidden(o)]
     lamp_objs = [o for o in all_meshes if o.name.startswith(("SD_LampShade_", "SD_LampBulb_", "SD_LampCap_", "SD_LampCord_")) and not _is_hidden(o)]
     sign_objs = [o for o in plaque_meshes if not _is_hidden(o)]
     beam_checks = {"beam_vs_lamp_overlaps": [], "beam_vs_sign_overlaps": [], "min_beam_to_lamp_m": 99.0, "min_beam_to_sign_m": 99.0}
@@ -786,11 +790,34 @@ def run_coober_audit(scene, start_f=720, end_f=862, step=2, label="AFTER"):
                     beam_checks["min_beam_to_sign_m"] = round(d, 4)
     report["E_moving_props"]["_timber_beam_clearance"] = beam_checks
 
-    # 2D Screen Occlusion Check: Ensure ZERO pendant lamp shades/bulbs or string bulbs overlap OPAL CAFE sign at @25.5s & @26.9s!
+    # Explicit Kilim Rug vs Bar Stool Bases & Legs BVHTree + Z-contact check (Putaran 2 Butir 3!)
+    rug_check = {"rug_present": False, "overlaps": [], "min_z_gap_m": None, "max_z_gap_m": None, "status": "PASS"}
+    rug_o = next((o for o in all_meshes if o.name == "SD_FloorRug_Bar" and not _is_hidden(o)), None)
+    if rug_o is not None:
+        rug_check["rug_present"] = True
+        rbvh = _eval_world_bvh(rug_o, dg766)
+        rbb = _world_bbox(rug_o, dg766)
+        stool_parts = [o for o in all_meshes if o.name.startswith(("SD_BarStoolBase_", "SD_BarStoolLeg_")) and not _is_hidden(o)]
+        z_gaps = []
+        for sp_o in stool_parts:
+            sbvh = _eval_world_bvh(sp_o, dg766)
+            sbb = _world_bbox(sp_o, dg766)
+            if rbvh and rbb and sbvh and sbb:
+                if _aabb_overlap(rbb, sbb) and rbvh.overlap(sbvh):
+                    rug_check["overlaps"].append(f"SD_FloorRug_Bar <-> {sp_o.name}")
+                if sp_o.name.startswith("SD_BarStoolBase_"):
+                    z_gaps.append(round(float(sbb[0].z - rbb[1].z), 5))
+        if z_gaps:
+            rug_check["min_z_gap_m"] = min(z_gaps)
+            rug_check["max_z_gap_m"] = max(z_gaps)
+        rug_check["status"] = "PASS" if (not rug_check["overlaps"] and z_gaps and min(z_gaps) >= 0.0 and max(z_gaps) <= 0.005) else "FAIL"
+    report["E_moving_props"]["_rug_vs_stool_audit"] = rug_check
+
+    # 2D Screen Occlusion Check: Ensure ZERO pendant lamps, string bulbs, light shafts, or dust motes overlap OPAL CAFE sign at @25.5s & @26.9s!
     sign_occ = {}
     s_opal = bpy.data.objects.get("SD_Plaque_OpalCafe")
     if cam and s_opal and not _is_hidden(s_opal):
-        occluders = [o for o in all_meshes if o.name.startswith(("SD_LampShade_", "SD_LampBulb_", "SD_StringBulb_")) and not _is_hidden(o)]
+        occluders = [o for o in all_meshes if o.name.startswith(("SD_LampShade_", "SD_LampBulb_", "SD_StringBulb_", "SD_DustMote_", "SD_LightShaft_")) and not _is_hidden(o)]
         for fr in (766, 808):
             scene.frame_set(fr)
             dg_o = bpy.context.evaluated_depsgraph_get()
@@ -822,8 +849,10 @@ def run_coober_audit(scene, start_f=720, end_f=862, step=2, label="AFTER"):
             continue
         children = [o for o in s_root.children_recursive if o.type in ("MESH", "FONT") and not _is_hidden(o)]
         board_o = next((o for o in children if o.name.lower().endswith("_board")), None)
-        text_o = next((o for o in children if o.name.lower().endswith(("_textmesh", "_text"))), None)
-        out_o = next((o for o in children if o.name.lower().endswith("_outlinemesh")), None)
+        text_o = next((o for o in children if o.name.lower().endswith(("_textmesh", "_text")) and "_sub" not in o.name.lower()), None)
+        sub_text_o = next((o for o in children if o.name.lower().endswith("_subtextmesh")), None)
+        out_o = next((o for o in children if o.name.lower().endswith("_outlinemesh") and "_sub" not in o.name.lower()), None)
+        sub_out_o = next((o for o in children if o.name.lower().endswith("_suboutlinemesh")), None)
         sh_o = next((o for o in children if o.name.lower().endswith("_dropshadow")), None)
         info = {"frame": 766, "text_obj_type": text_o.type if text_o else None}
         if board_o is not None:
@@ -832,7 +861,7 @@ def run_coober_audit(scene, start_f=720, end_f=862, step=2, label="AFTER"):
             root_scale_y = s_root.evaluated_get(dg_s).matrix_world.to_scale().y
             board_front_ly = min((inv_r @ (eb.matrix_world @ Vector(c))).y for c in eb.bound_box)
             bbvh = _eval_world_bvh(board_o, dg_s)
-            for lbl, sub_o in [("text", text_o), ("outline", out_o), ("shadow", sh_o)]:
+            for lbl, sub_o in [("text", text_o), ("subtext", sub_text_o), ("outline", out_o), ("suboutline", sub_out_o), ("shadow", sh_o)]:
                 if sub_o is None:
                     continue
                 es = sub_o.evaluated_get(dg_s)
