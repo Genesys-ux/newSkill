@@ -208,6 +208,45 @@ def _build_coober_clipping_rows(clip_data: dict) -> list[tuple[str, str, str, st
     ]
 
 
+def _build_thimphu_clipping_rows(clip_data: dict) -> list[tuple[str, str, str, str, str]]:
+    """Convert Thimphu check_clipping.py JSON into concise Table A-E rows (Frame | Objek A | Objek B | Penetrasi/Jarak | Status)."""
+    a_ov = clip_data.get("A_bvh_overlaps", {})
+    b_g = clip_data.get("B_ground_contact", {})
+    c_cl = clip_data.get("C_char_prop_clearance", {})
+    d_cam = clip_data.get("D_camera_near_clip", {})
+    e_mv = clip_data.get("E_moving_props", {})
+
+    th = e_mv.get("_tashi_head_vs_gazebo", {})
+    ta = e_mv.get("_tashi_arms_vs_gazebo", {})
+    vc = e_mv.get("_vehicles_clearance", {})
+    p_occ = d_cam.get("_pillar_vs_tashi_face_2d", {})
+
+    tashi_ov = sum(v["count"] for k, v in a_ov.items() if "Char_tashi" in k)
+    other_a = sum(v["count"] for k, v in a_ov.items() if "Char_tashi" not in k)
+    t_err = b_g.get("Char_tashi", {}).get("max_abs_err_m", 0.0)
+    r_err = b_g.get("Char_raka", {}).get("max_abs_err_m", 0.0)
+    b_all_pass = bool(b_g) and all(v.get("status") == "PASS" for v in b_g.values() if isinstance(v, dict))
+
+    head_ov = len(th.get("overlaps", []))
+    arm_ov = len(ta.get("overlaps", []))
+    car_car_ov = len(vc.get("car_vs_car_overlaps", []))
+    car_env_ov = len(vc.get("car_vs_env_overlaps", []))
+
+    occ_hits = sum(len(v.get("front_pillar_hits", [])) for v in p_occ.values() if isinstance(v, dict))
+    occ_ok = bool(p_occ) and all(v.get("clear_ok", False) for v in p_occ.values() if isinstance(v, dict))
+    cam_ok = d_cam.get("clip_start_ok", True) and d_cam.get("intrusion_count", 0) == 0 and occ_ok
+
+    return [
+        ("1034-1202", "Topi & Kepala Tashi", "Tiang & Atap Gazebo", f"{head_ov} ov (tiang {th.get('min_col_m', 0):.2f}m, atap {th.get('min_roof_m', 0):.2f}m)", "PASS" if head_ov == 0 and th.get("min_col_m", 0) >= 0.05 and th.get("min_roof_m", 0) >= 0.05 else "FAIL"),
+        ("1034-1202", "Lengan/Tangan Tashi", "Tiang Gazebo (+/-0.68m)", f"{arm_ov} ov (jarak min {ta.get('min_col_m', 0):.2f}m)", "PASS" if arm_ov == 0 and ta.get("min_col_m", 0) >= 0.05 else "FAIL"),
+        ("1026-1202", "Tashi di Gazebo", "Lantai, Balustrade & Tangga", f"{tashi_ov} ov / kaki {t_err:.4f}m", "PASS" if tashi_ov == 0 and t_err <= 0.005 else "FAIL"),
+        ("862-1202",  "Raka, 6 NPC & 6 Mobil", "Trotoar & Aspal (Tes B/A)", f"A={other_a} ov, C={len(c_cl)}, Raka {r_err:.4f}m", "PASS" if other_a == 0 and not c_cl and b_all_pass else "FAIL"),
+        ("862-1202",  "Mobil (Lane A & B)", "Mobil Lain (STOP/GO/Swap)", f"{car_car_ov} ov (penetrasi BVH 0.000m)" if car_car_ov == 0 else f"{car_car_ov} ov", "PASS" if car_car_ov == 0 else "FAIL"),
+        ("862-1202",  "Mobil (6 Kendaraan)", "Gedung, Pagar, Planter, Gazebo", f"{car_env_ov} ov (penetrasi BVH 0.000m)" if car_env_ov == 0 else f"{car_env_ov} ov", "PASS" if car_env_ov == 0 else "FAIL"),
+        ("1085,1148", "Kamera & Tiang Depan", "Near-Clip & Wajah Tashi", f"intrusi {d_cam.get('intrusion_count', 0)}, okklusi wajah {occ_hits}", "PASS" if cam_ok else "FAIL"),
+    ]
+
+
 def _draw_clipping_table(draw: ImageDraw.ImageDraw, x: int, y: int, w: int, rows: list[tuple[str, str, str, str, str]]) -> int:
     """Render clean, readable Clipping Table A-E directly inside verification sheet. Returns bottom Y."""
     f_title = _font(16)
@@ -265,12 +304,15 @@ def main():
 
     is_diomede = (args.scene == "scene_01_diomede")
     is_coober = (args.scene == "scene_02_coober")
-    has_extra = is_diomede or is_coober
+    is_thimphu = (args.scene == "scene_03_thimphu")
+    has_full_tests = is_coober or is_thimphu
+    has_extra = is_diomede or has_full_tests
 
     clip_rows = []
-    if is_coober and args.clipping_json and os.path.exists(args.clipping_json):
+    if has_full_tests and args.clipping_json and os.path.exists(args.clipping_json):
         with open(args.clipping_json, "r", encoding="utf-8") as fh:
-            clip_rows = _build_coober_clipping_rows(json.load(fh))
+            cdata = json.load(fh)
+            clip_rows = _build_coober_clipping_rows(cdata) if is_coober else _build_thimphu_clipping_rows(cdata)
 
     total_w = pad + cols * (cw + pad) + right_margin
     header_h = 74
@@ -278,20 +320,19 @@ def main():
 
     if is_diomede:
         zoom_count = 3
-        coober_tests_h = 0
+        extra_tests_h = 0
         table_h = 0
-    elif is_coober:
-        zoom_count = 5  # Langit-langit, Dinding Samping, Lantai+Rug, Papan Nama, Counter
-        # Squint Row + Grayscale Row + Per-Region Histogram Panel (2 frames x 3 regions = 2 rows of 3 cards, 180px each)
+    elif has_full_tests:
+        zoom_count = 5
         hist_panel_h = 44 + 2 * (175 + 16) + 18
-        coober_tests_h = 2 * (test_h + lbl_h + pad) + hist_panel_h + pad
+        extra_tests_h = 2 * (test_h + lbl_h + pad) + hist_panel_h + pad
         table_h = (34 + 34 + len(clip_rows) * 30 + 18 + pad) if clip_rows else 0
     else:
         zoom_count = 0
-        coober_tests_h = 0
+        extra_tests_h = 0
         table_h = 0
 
-    extra_h = (zoom_count * (zh + lbl_h + pad) + coober_tests_h + (ch + lbl_h + pad) + table_h) if has_extra else 0
+    extra_h = (zoom_count * (zh + lbl_h + pad) + extra_tests_h + (ch + lbl_h + pad) + table_h) if has_extra else 0
     total_h = header_h + main_rows_h + extra_h + pad
 
     sheet = Image.new("RGB", (total_w, total_h), (16, 18, 26))
@@ -299,7 +340,7 @@ def main():
 
     title_str = (
         f"BEFORE vs AFTER VERIFICATION — {args.scene.upper()} (9:16 + 5x200% CROPS + SQUINT + GRAYSCALE + HISTOGRAM + 540PX PHONE + CLIPPING)"
-        if is_coober
+        if has_full_tests
         else f"BEFORE vs AFTER VERIFICATION — {args.scene.upper()} (9:16 + 200% CROPS + 540PX PHONE)"
     )
     ft = _fit_title_font(draw, title_str, max_w=total_w - 2 * pad, start_sz=22)
@@ -323,17 +364,18 @@ def main():
                 loaded[(tag, f)] = raw_im
                 im = raw_im.resize((cw, ch), Image.Resampling.LANCZOS)
                 sheet.paste(im, (x, cur_y))
-                if tag == "AFTER" and is_coober:
-                    st_ceil = _region_hist_stats(raw_im, (0.05, 0.00, 0.95, 0.26))
-                    st_hero = _region_hist_stats(raw_im, (0.15, 0.32, 0.85, 0.68))
-                    st_flr = _region_hist_stats(raw_im, (0.00, 0.68, 1.00, 1.00))
-                    region_stats_all[f] = {"ceiling": st_ceil, "character": st_hero, "floor": st_flr}
-                    extra_stat = f" | Flr p99={st_flr['p99']:.2f} max={st_flr['max']:.2f}"
+                if tag == "AFTER" and has_full_tests:
+                    st_top = _region_hist_stats(raw_im, (0.05, 0.00, 0.95, 0.26))
+                    st_mid = _region_hist_stats(raw_im, (0.15, 0.32, 0.85, 0.68))
+                    st_bot = _region_hist_stats(raw_im, (0.00, 0.68, 1.00, 1.00))
+                    region_stats_all[f] = {"top": st_top, "mid": st_mid, "bottom": st_bot}
+                    lbl_bot = "Flr" if is_coober else "Road"
+                    extra_stat = f" | {lbl_bot} p99={st_bot['p99']:.2f} max={st_bot['max']:.2f}"
                     print(
                         f"[Histogram] {args.scene} AFTER f={f} (@{ts:.1f}s) | "
-                        f"CEIL mean={st_ceil['mean']:.3f} p1={st_ceil['p1']:.3f} p50={st_ceil['p50']:.3f} p95-p5={st_ceil['spread_p95_p5']:.3f} p99={st_ceil['p99']:.3f} | "
-                        f"CHAR mean={st_hero['mean']:.3f} p1={st_hero['p1']:.3f} p50={st_hero['p50']:.3f} p99={st_hero['p99']:.3f} | "
-                        f"FLOOR mean={st_flr['mean']:.3f} p1={st_flr['p1']:.3f} p50={st_flr['p50']:.3f} p99={st_flr['p99']:.3f} max={st_flr['max']:.3f}"
+                        f"TOP mean={st_top['mean']:.3f} p1={st_top['p1']:.3f} p50={st_top['p50']:.3f} p95-p5={st_top['spread_p95_p5']:.3f} p99={st_top['p99']:.3f} | "
+                        f"MID mean={st_mid['mean']:.3f} p1={st_mid['p1']:.3f} p50={st_mid['p50']:.3f} p99={st_mid['p99']:.3f} | "
+                        f"BOT mean={st_bot['mean']:.3f} p1={st_bot['p1']:.3f} p50={st_bot['p50']:.3f} p99={st_bot['p99']:.3f} max={st_bot['max']:.3f}"
                     )
             col_bd = (205, 100, 100) if tag == "BEFORE" else (85, 220, 150)
             draw.rectangle([x, cur_y, x + cw, cur_y + ch], outline=col_bd, width=3)
@@ -362,7 +404,7 @@ def main():
             ]
             phone_frame = 462
             phone_ts_lbl = "@15.4s"
-        else:  # scene_02_coober (ALL 5 MANDATORY 200% CROPS!)
+        elif is_coober:
             zoom_specs = [
                 (766, (0.50, 0.87), (0.50, 0.87), "200% CROP LANGIT-LANGIT (BATU PASIR HALUS + BALOK) @25.5s"),
                 (766, (0.14, 0.64), (0.14, 0.64), "200% CROP DINDING SAMPING (STRATA + KAYU GELAP) @25.5s"),
@@ -372,6 +414,16 @@ def main():
             ]
             phone_frame = 808
             phone_ts_lbl = "@26.9s"
+        else:  # scene_03_thimphu
+            zoom_specs = [
+                (1085, (0.50, 0.54), (0.50, 0.54), "200% CROP TASHI & GAZEBO (BEVEL, KAYU MERAH, EMAS) @36.2s"),
+                (1148, (0.50, 0.54), (0.50, 0.54), "200% CROP TASHI SWAP & TIANG DEPAN BEBAS WAJAH @38.3s"),
+                (1085, (0.24, 0.34), (0.24, 0.34), "200% CROP MOBIL SOLID STYLIZED (TANPA WIREFRAME) @36.2s"),
+                (1148, (0.50, 0.16), (0.50, 0.16), "200% CROP ASPAL, MARKA, RETAK & BASAH RINGAN @38.3s"),
+                (1085, (0.76, 0.64), (0.76, 0.64), "200% CROP GEDUNG BHUTAN, BENDERA DOA & SET DRESSING @36.2s"),
+            ]
+            phone_frame = 1148
+            phone_ts_lbl = "@38.3s"
 
         for zf, uv_b, uv_a, ztitle in zoom_specs:
             for c, (tag, uv) in enumerate([("BEFORE", uv_b), ("AFTER", uv_a)]):
@@ -387,9 +439,9 @@ def main():
                 draw.text((x + 6, cur_y + zh + 9), lbl_txt, font=lf, fill=col_bd)
             cur_y += zh + lbl_h + pad
 
-        # --- 3. COOBER PUTARAN 2 MANDATORY VISUAL TESTS: SQUINT TEST + GRAYSCALE TEST + PER-REGION HISTOGRAMS ---
-        if is_coober and len(frames) >= 2:
-            # Row A: SQUINT TEST (Large Gaussian Blur radius=18 on AFTER @25.5s & @26.9s)
+        # --- 3. MANDATORY VISUAL TESTS: SQUINT TEST + GRAYSCALE TEST + PER-REGION HISTOGRAMS ---
+        if has_full_tests and len(frames) >= 2:
+            # Row A: SQUINT TEST (Large Gaussian Blur radius=18)
             for c, f in enumerate(frames[:2]):
                 ts = f / 30.0
                 x = pad + c * (cw + pad)
@@ -403,7 +455,7 @@ def main():
                 draw.text((x + 6, cur_y + test_h + 9), lbl, font=lf, fill=(245, 195, 105))
             cur_y += test_h + lbl_h + pad
 
-            # Row B: GRAYSCALE TEST (Desaturated Luminance L on AFTER @25.5s & @26.9s)
+            # Row B: GRAYSCALE TEST (Desaturated Luminance L)
             for c, f in enumerate(frames[:2]):
                 ts = f / 30.0
                 x = pad + c * (cw + pad)
@@ -417,7 +469,7 @@ def main():
                 draw.text((x + 6, cur_y + test_h + 9), lbl, font=lf, fill=(200, 210, 228))
             cur_y += test_h + lbl_h + pad
 
-            # Row C: PER-REGION LUMINANCE HISTOGRAMS (Langit-langit, Karakter, Lantai for @25.5s & @26.9s!)
+            # Row C: PER-REGION LUMINANCE HISTOGRAMS
             panel_w = total_w - 2 * pad
             draw.text((pad, cur_y + 4), "HISTOGRAM LUMINANSI PER REGION (p1 / p50 / p95 / p99 / max / mean) — AFTER", font=_font(16), fill=(130, 220, 250))
             cur_y += 38
@@ -428,29 +480,30 @@ def main():
                 ts = f / 30.0
                 st = region_stats_all.get(f)
                 if st:
-                    cards = [
-                        (
-                            f"LANGIT-LANGIT @{ts:.1f}s (y=0-26%)",
-                            st["ceiling"],
-                            (235, 165, 105),
-                            (0.25 <= st["ceiling"]["mean"] <= 0.40 and st["ceiling"]["spread_p95_p5"] < 0.25 and st["ceiling"]["p1"] > 0.03),
-                            "target: mean 0.25-0.40, p95-p5<0.25",
-                        ),
-                        (
-                            f"KARAKTER & PAPAN @{ts:.1f}s (y=32-68%)",
-                            st["character"],
-                            (115, 230, 170),
-                            (st["character"]["p1"] > 0.03 and st["character"]["spread_p95_p5"] >= st["ceiling"]["spread_p95_p5"]),
-                            "target: p1>0.03, kontras > latar",
-                        ),
-                        (
-                            f"LANTAI @{ts:.1f}s (y=68-100%)",
-                            st["floor"],
-                            (120, 195, 255),
-                            (st["floor"]["p99"] < 0.92 and st["floor"]["max"] < 0.97 and st["floor"]["p1"] > 0.03),
-                            "target: p99<0.92, max<0.97, p1>0.03",
-                        ),
-                    ]
+                    if is_coober:
+                        cards = [
+                            (f"LANGIT-LANGIT @{ts:.1f}s (y=0-26%)", st["top"], (235, 165, 105),
+                             (0.25 <= st["top"]["mean"] <= 0.40 and st["top"]["spread_p95_p5"] < 0.25 and st["top"]["p1"] > 0.03),
+                             "target: mean 0.25-0.40, p95-p5<0.25"),
+                            (f"KARAKTER & PAPAN @{ts:.1f}s (y=32-68%)", st["mid"], (115, 230, 170),
+                             (st["mid"]["p1"] > 0.03 and st["mid"]["spread_p95_p5"] >= st["top"]["spread_p95_p5"]),
+                             "target: p1>0.03, kontras > latar"),
+                            (f"LANTAI @{ts:.1f}s (y=68-100%)", st["bottom"], (120, 195, 255),
+                             (st["bottom"]["p99"] < 0.92 and st["bottom"]["max"] < 0.97 and st["bottom"]["p1"] > 0.03),
+                             "target: p99<0.92, max<0.97, p1>0.03"),
+                        ]
+                    else:  # scene_03_thimphu
+                        cards = [
+                            (f"LANGIT & BENDERA @{ts:.1f}s (y=0-26%)", st["top"], (130, 195, 255),
+                             (st["top"]["p1"] > 0.03),
+                             "target: p1>0.03, langit bersih"),
+                            (f"TASHI & GAZEBO @{ts:.1f}s (y=32-68%)", st["mid"], (115, 230, 170),
+                             (st["mid"]["p1"] > 0.03 and st["mid"]["p99"] < 0.98),
+                             "target: p1>0.03, fokus utama tegas"),
+                            (f"ASPAL & MOBIL @{ts:.1f}s (y=68-100%)", st["bottom"], (240, 185, 110),
+                             (st["bottom"]["p99"] < 0.92 and st["bottom"]["max"] < 0.97 and st["bottom"]["p1"] > 0.03),
+                             "target: p99<0.92, max<0.97, p1>0.03"),
+                        ]
                     for ci, (ctitle, cstats, cacc, cok, crule) in enumerate(cards):
                         cx = pad + ci * (card_w + card_gap)
                         _draw_histogram_card(draw, cx, cur_y, card_w, card_h, ctitle, cstats, cacc, cok, crule)

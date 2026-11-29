@@ -128,7 +128,7 @@ def _box_to_bvh(mn: Vector, mx: Vector) -> BVHTree:
     return BVHTree.FromPolygons(c_verts, c_tris)
 
 
-def _char_surface_min_dist(cbox, sbvh: BVHTree) -> float:
+def _char_surface_min_dist(cbox, sbvh: BVHTree, max_dist: float = 0.5) -> float:
     """True 3D surface clearance from character feet/knees/waist/chest/shoulders/head corners to static mesh surface."""
     mn, mx = cbox
     cx, cy = (mn.x + mx.x) * 0.5, (mn.y + mx.y) * 0.5
@@ -136,7 +136,7 @@ def _char_surface_min_dist(cbox, sbvh: BVHTree) -> float:
     for z_frac in (0.05, 0.35, 0.65, 0.95):
         z = mn.z + (mx.z - mn.z) * z_frac
         for x, y in [(cx, cy), (mn.x, mn.y), (mx.x, mn.y), (mx.x, mx.y), (mn.x, mx.y)]:
-            loc, _, _, dist = sbvh.find_nearest(Vector((x, y, z)), 0.5)
+            loc, _, _, dist = sbvh.find_nearest(Vector((x, y, z)), max_dist)
             if loc is not None and dist < best:
                 best = dist
     return best
@@ -216,18 +216,32 @@ def run_diomede_audit(scene, start_f=0, end_f=512, step=2, label="AFTER"):
     e_issues: dict[str, list[int]] = {}
     b_stats: dict[str, dict] = {}
 
+    anim_static_settled_bvh = None
+    anim_static_settled_bb = None
+
     for f in range(start_f, end_f + 1, step):
         scene.frame_set(f)
         dg = bpy.context.evaluated_depsgraph_get()
 
         cur_static_bvh = dict(static_bvh_cache)
         cur_static_bb = dict(static_bb_cache)
-        for o in anim_static:
-            bvh = _eval_world_bvh(o, dg)
-            bb = _world_bbox(o, dg)
-            if bvh is not None and bb is not None:
-                cur_static_bvh[o] = bvh
-                cur_static_bb[o] = bb
+        # Booth & planters finish architectural buildup by f=1034; cache settled BVHs afterwards for 4x speed!
+        if f >= 1036 and anim_static_settled_bvh is not None:
+            cur_static_bvh.update(anim_static_settled_bvh)
+            cur_static_bb.update(anim_static_settled_bb)
+        else:
+            step_bvh, step_bb = {}, {}
+            for o in anim_static:
+                bvh = _eval_world_bvh(o, dg)
+                bb = _world_bbox(o, dg)
+                if bvh is not None and bb is not None:
+                    step_bvh[o] = bvh
+                    step_bb[o] = bb
+            cur_static_bvh.update(step_bvh)
+            cur_static_bb.update(step_bb)
+            if f >= 1036:
+                anim_static_settled_bvh = step_bvh
+                anim_static_settled_bb = step_bb
 
         # --- TEST A & C: Characters vs Static Props ---
         for co in char_objs:
@@ -571,18 +585,32 @@ def run_coober_audit(scene, start_f=720, end_f=862, step=2, label="AFTER"):
 
     counter_top = next((o for o in all_meshes if o.name in ("SD_BarCounterTop", "BarCounterTop") and not _is_hidden(o)), None)
 
+    anim_static_settled_bvh = None
+    anim_static_settled_bb = None
+
     for f in range(start_f, end_f + 1, step):
         scene.frame_set(f)
         dg = bpy.context.evaluated_depsgraph_get()
 
         cur_static_bvh = dict(static_bvh_cache)
         cur_static_bb = dict(static_bb_cache)
-        for o in anim_static:
-            bvh = _eval_world_bvh(o, dg)
-            bb = _world_bbox(o, dg)
-            if bvh is not None and bb is not None:
-                cur_static_bvh[o] = bvh
-                cur_static_bb[o] = bb
+        # Booth & planters finish architectural buildup by f=1034; cache settled BVHs afterwards for 4x speed!
+        if f >= 1036 and anim_static_settled_bvh is not None:
+            cur_static_bvh.update(anim_static_settled_bvh)
+            cur_static_bb.update(anim_static_settled_bb)
+        else:
+            step_bvh, step_bb = {}, {}
+            for o in anim_static:
+                bvh = _eval_world_bvh(o, dg)
+                bb = _world_bbox(o, dg)
+                if bvh is not None and bb is not None:
+                    step_bvh[o] = bvh
+                    step_bb[o] = bb
+            cur_static_bvh.update(step_bvh)
+            cur_static_bb.update(step_bb)
+            if f >= 1036:
+                anim_static_settled_bvh = step_bvh
+                anim_static_settled_bb = step_bb
 
         # --- TEST A & C: Characters vs Counter, Rail, Stools, Shelves, Lamps & Props ---
         for co in char_objs:
@@ -895,6 +923,359 @@ def run_coober_audit(scene, start_f=720, end_f=862, step=2, label="AFTER"):
     return report
 
 
+def run_thimphu_audit(scene, start_f=862, end_f=1202, step=2, label="AFTER"):
+    """
+    Rigorous Anti-Clipping Protocol (Tests A-E) for Location 3: Thimphu (Norzin Lam Traffic Pavilion).
+    Explicitly checks:
+      - Tashi cap/head vs gazebo pillars & roof eave (3D BVH + clearance)
+      - Tashi gesturing arms/hands envelope (+/-0.68m) vs gazebo pillars (STOP A / GO B & swap)
+      - Tashi inside gazebo vs floor deck, balustrade & steps (feet MUST NOT sink or get buried!)
+      - Vehicles vs other vehicles & vehicles vs buildings, low fences, sidewalks, planters & gazebo
+      - Camera near-clip (>= 0.1m), pillar intrusion, AND 2D screen occlusion of Tashi's face/hat at @36.2s (f=1085) & @38.3s (f=1148)!
+    """
+    report = {
+        "label": label,
+        "scene": "scene_03_thimphu",
+        "frame_range": [start_f, end_f],
+        "step": step,
+        "A_bvh_overlaps": {},
+        "B_ground_contact": {},
+        "C_char_prop_clearance": {},
+        "D_camera_near_clip": {},
+        "E_moving_props": {},
+    }
+
+    # Move to active mid-scene frame (f=1085) BEFORE discovering visible objects (booth pops in at f=1004, Tashi at f=1020!)
+    scene.frame_set(1085)
+    dg0 = bpy.context.evaluated_depsgraph_get()
+
+    cam = scene.camera
+    clip_start = float(cam.data.clip_start) if cam else 0.0
+
+    all_meshes = [
+        o for o in scene.objects
+        if o.type == "MESH" and not any(c.name == "_AssetPrototypes" for c in o.users_collection)
+    ]
+
+    char_objs = [o for o in all_meshes if o.name.startswith("Char_")]
+    veh_roots = sorted(
+        {o for o in scene.objects if o.name.startswith(("BhutanVeh_", "SD_BhutanVeh_")) and not _is_hidden(o) and o.parent is None},
+        key=lambda o: o.name,
+    )
+    veh_groups = {}
+    for vr in veh_roots:
+        ms = [
+            m for m in ([vr] + list(vr.children_recursive))
+            if m.type == "MESH" and not _is_hidden(m) and not m.name.startswith("SD_ContactShadow_")
+        ]
+        if ms:
+            veh_groups[vr.name] = ms
+    veh_mesh_set = {m for ms in veh_groups.values() for m in ms}
+
+    flag_meshes = [o for o in all_meshes if o.name.startswith(("LungtaFlag_", "SD_PrayerFlag_"))]
+    tl_meshes = [o for o in all_meshes if _root_name(o) == "ComedyTrafficLight" or o.name.startswith(("TLX", "GLB_TrafficLight"))]
+    moving_set = set(char_objs) | veh_mesh_set | set(flag_meshes) | set(tl_meshes)
+
+    asphalt_obj = next((o for o in all_meshes if o.name in ("SD_RoundaboutAsphalt", "RoundaboutAsphalt") and not _is_hidden(o)), None)
+    sidewalk_objs = [o for o in all_meshes if o.name.startswith(("SidewalkSeg_", "SD_Sidewalk")) and not _is_hidden(o)]
+    booth_floor_objs = [o for o in all_meshes if o.name in ("SD_BoothFloorDeck", "BoothStep2") and not _is_hidden(o)]
+    booth_col_objs = [o for o in all_meshes if o.name.startswith(("SD_BoothCol_", "BoothCol_")) and not _is_hidden(o)]
+    booth_roof_objs = [o for o in all_meshes if o.name.startswith(("SD_BoothRoof", "BoothRoof", "SD_BoothBracket", "BoothBracket", "SD_BoothEave")) and not _is_hidden(o)]
+
+    ground_names = {o.name for o in ([asphalt_obj] if asphalt_obj else []) + sidewalk_objs + booth_floor_objs} | {
+        o.name for o in all_meshes if o.name.startswith(("RoadDash_", "StopLine", "SD_RoadMarking", "SD_Crosswalk", "SD_AsphaltDecal", "SD_ContactShadow_", "ThimphuManhole_"))
+    }
+    ignore_static_prefixes = (
+        "PainterlyCloud_", "CloudPuff_", "HimalayaRidge_", "RoadDash_", "StopLine",
+        "SD_RoadMarking", "SD_Crosswalk", "SD_AsphaltDecal", "SD_ContactShadow_", "ThimphuManhole_",
+        "CurbClutterGLB", "SD_PrayerCord_",
+    )
+    static_meshes = [
+        o for o in all_meshes
+        if o not in moving_set
+        and not _is_hidden(o)
+        and not o.name.startswith(ignore_static_prefixes)
+        and not _root_name(o).startswith(("PainterlyCloud_", "HimalayaRidge_", "CurbClutterGLB"))
+    ]
+
+    # Separate static vs animated-buildup booth/planters
+    truly_static = [o for o in static_meshes if not o.animation_data and (o.parent is None or not o.parent.animation_data)]
+    anim_static = [o for o in static_meshes if o not in truly_static]
+
+    static_bvh_cache = {}
+    static_bb_cache = {}
+    for o in truly_static:
+        bvh = _eval_world_bvh(o, dg0)
+        bb = _world_bbox(o, dg0)
+        if bvh is not None and bb is not None:
+            static_bvh_cache[o] = bvh
+            static_bb_cache[o] = bb
+
+    a_overlaps: dict[str, list[int]] = {}
+    c_violations: dict[str, dict] = {}
+    d_issues: list[dict] = []
+    e_issues: dict[str, list[int]] = {}
+    b_stats: dict[str, dict] = {}
+
+    tashi_head_clear = {"min_col_m": 99.0, "min_roof_m": 99.0, "overlaps": []}
+    tashi_arm_clear = {"min_col_m": 99.0, "overlaps": []}
+    car_clearance = {"min_car_to_car_m": 99.0, "min_car_to_env_m": 99.0, "car_vs_car_overlaps": [], "car_vs_env_overlaps": []}
+
+    anim_static_settled_bvh = None
+    anim_static_settled_bb = None
+
+    for f in range(start_f, end_f + 1, step):
+        scene.frame_set(f)
+        dg = bpy.context.evaluated_depsgraph_get()
+
+        cur_static_bvh = dict(static_bvh_cache)
+        cur_static_bb = dict(static_bb_cache)
+        # Booth & planters finish architectural buildup by f=1034; cache settled BVHs afterwards for 4x speed!
+        if f >= 1036 and anim_static_settled_bvh is not None:
+            cur_static_bvh.update(anim_static_settled_bvh)
+            cur_static_bb.update(anim_static_settled_bb)
+        else:
+            step_bvh, step_bb = {}, {}
+            for o in anim_static:
+                bvh = _eval_world_bvh(o, dg)
+                bb = _world_bbox(o, dg)
+                if bvh is not None and bb is not None:
+                    step_bvh[o] = bvh
+                    step_bb[o] = bb
+            cur_static_bvh.update(step_bvh)
+            cur_static_bb.update(step_bb)
+            if f >= 1036:
+                anim_static_settled_bvh = step_bvh
+                anim_static_settled_bb = step_bb
+
+        # --- TEST A & C: Characters vs Static Props (incl. Tashi body/hat/arms vs Gazebo!) ---
+        for co in char_objs:
+            if f < 1025 and co.name == "Char_tashi":
+                continue
+            if f < 1072 and co.name == "Char_raka":
+                continue
+            cbox = _char_body_box(co, dg)
+            if cbox is None:
+                continue
+            cbvh = _box_to_bvh(*cbox)
+            mn, mx = cbox
+            for so, sbvh in cur_static_bvh.items():
+                if so.name in ground_names:
+                    continue
+                sbb = cur_static_bb[so]
+                if not _aabb_overlap(cbox, sbb, pad=0.05):
+                    continue
+                if cbvh.overlap(sbvh):
+                    a_overlaps.setdefault(f"{co.name} <-> {so.name}", []).append(f)
+                else:
+                    d_min = _char_surface_min_dist(cbox, sbvh)
+                    if d_min < 0.01:
+                        pair = f"{co.name} <-> {so.name}"
+                        if pair not in c_violations or d_min < c_violations[pair]["min_dist_m"]:
+                            c_violations[pair] = {"min_dist_m": round(d_min, 4), "sample_frame": f}
+
+            # Explicit Tashi Cap/Head & Outstretched Gesture Arms (+/-0.68m!) vs Gazebo Pillars & Roof (f >= 1034, after buildup)
+            if co.name == "Char_tashi" and f >= 1034:
+                pos_t = co.evaluated_get(dg).matrix_world.translation
+                head_box = (Vector((pos_t.x - 0.24, pos_t.y - 0.24, pos_t.z + 1.38)), Vector((pos_t.x + 0.24, pos_t.y + 0.24, pos_t.z + 1.94)))
+                arm_box = (Vector((pos_t.x - 0.68, pos_t.y - 0.68, pos_t.z + 0.90)), Vector((pos_t.x + 0.68, pos_t.y + 0.68, pos_t.z + 1.65)))
+                hbvh = _box_to_bvh(*head_box)
+                abvh = _box_to_bvh(*arm_box)
+                for col_o in booth_col_objs:
+                    sb = cur_static_bvh.get(col_o)
+                    if sb is None:
+                        continue
+                    if hbvh.overlap(sb):
+                        if f"{col_o.name}@f{f}" not in tashi_head_clear["overlaps"]:
+                            tashi_head_clear["overlaps"].append(f"{col_o.name}@f{f}")
+                    dh = _char_surface_min_dist(head_box, sb, max_dist=3.0)
+                    if dh < tashi_head_clear["min_col_m"]:
+                        tashi_head_clear["min_col_m"] = round(dh, 4)
+                    if abvh.overlap(sb):
+                        if f"{col_o.name}@f{f}" not in tashi_arm_clear["overlaps"]:
+                            tashi_arm_clear["overlaps"].append(f"{col_o.name}@f{f}")
+                    da = _char_surface_min_dist(arm_box, sb, max_dist=3.0)
+                    if da < tashi_arm_clear["min_col_m"]:
+                        tashi_arm_clear["min_col_m"] = round(da, 4)
+                for rf_o in booth_roof_objs:
+                    sb = cur_static_bvh.get(rf_o)
+                    if sb is None:
+                        continue
+                    if hbvh.overlap(sb):
+                        if f"{rf_o.name}@f{f}" not in tashi_head_clear["overlaps"]:
+                            tashi_head_clear["overlaps"].append(f"{rf_o.name}@f{f}")
+                    dr = _char_surface_min_dist(head_box, sb, max_dist=3.0)
+                    if dr < tashi_head_clear["min_roof_m"]:
+                        tashi_head_clear["min_roof_m"] = round(dr, 4)
+
+        # --- TEST B: Ground Contact Raycast (+/- 0.005m) ---
+        if f in (900, 1040, 1085, 1120, 1148, 1190):
+            for co in char_objs:
+                if f < 1034 and co.name == "Char_tashi":
+                    continue
+                if f < 1072 and co.name == "Char_raka":
+                    continue
+                if _is_hidden(co):
+                    continue
+                pos = co.evaluated_get(dg).matrix_world.translation
+                sup_objs = booth_floor_objs if co.name == "Char_tashi" else (sidewalk_objs + ([asphalt_obj] if asphalt_obj else []))
+                best_dz, best_sname = None, None
+                for sup in sup_objs:
+                    es = sup.evaluated_get(dg)
+                    inv = es.matrix_world.inverted()
+                    hit, loc, _, _ = es.ray_cast(inv @ Vector((pos.x, pos.y, pos.z + 2.0)), (inv.to_3x3() @ Vector((0, 0, -1))).normalized())
+                    if hit:
+                        dz = pos.z - (es.matrix_world @ loc).z
+                        if best_dz is None or abs(dz) < abs(best_dz):
+                            best_dz, best_sname = dz, sup.name
+                if best_dz is not None:
+                    rec = b_stats.setdefault(co.name, {"max_abs_err_m": 0.0, "worst_dz_m": 0.0, "surface": best_sname, "status": "PASS"})
+                    if abs(best_dz) >= rec["max_abs_err_m"]:
+                        rec["max_abs_err_m"] = round(abs(best_dz), 5)
+                        rec["worst_dz_m"] = round(best_dz, 5)
+                        rec["surface"] = best_sname
+                        rec["status"] = "PASS" if abs(best_dz) <= 0.005 else "FAIL"
+
+            # Vehicles wheel ground contact on Asphalt at key frames
+            if f in (1085, 1148) and asphalt_obj is not None:
+                ea = asphalt_obj.evaluated_get(dg)
+                inv_a = ea.matrix_world.inverted()
+                for vname, vms in veh_groups.items():
+                    vbbs = [_world_bbox(m, dg) for m in vms]
+                    vbbs = [b for b in vbbs if b is not None]
+                    if not vbbs:
+                        continue
+                    min_z = min(b[0].z for b in vbbs)
+                    cx = (min(b[0].x for b in vbbs) + max(b[1].x for b in vbbs)) * 0.5
+                    cy = (min(b[0].y for b in vbbs) + max(b[1].y for b in vbbs)) * 0.5
+                    hit, loc, _, _ = ea.ray_cast(inv_a @ Vector((cx, cy, min_z + 2.0)), (inv_a.to_3x3() @ Vector((0, 0, -1))).normalized())
+                    if hit:
+                        dz = min_z - (ea.matrix_world @ loc).z
+                        rec = b_stats.setdefault(vname, {"max_abs_err_m": 0.0, "worst_dz_m": 0.0, "surface": asphalt_obj.name, "status": "PASS"})
+                        if abs(dz) >= rec["max_abs_err_m"]:
+                            rec["max_abs_err_m"] = round(abs(dz), 5)
+                            rec["worst_dz_m"] = round(dz, 5)
+                            rec["status"] = "PASS" if abs(dz) <= 0.015 else "FAIL"
+
+        # --- TEST D: Camera Near Clip & Gazebo Front-Pillar Intrusion ---
+        if cam:
+            cam_pos = cam.evaluated_get(dg).matrix_world.translation
+            for so, sbvh in cur_static_bvh.items():
+                if _aabb_min_dist((cam_pos, cam_pos), cur_static_bb[so]) < 1.2:
+                    loc_n, _, _, dist_n = sbvh.find_nearest(cam_pos, 1.2)
+                    if loc_n is not None and dist_n < max(0.35, clip_start + 0.15):
+                        d_issues.append({"frame": f, "object": so.name, "dist_to_cam_m": round(dist_n, 4)})
+
+        # --- TEST E: Vehicles vs Other Vehicles & Vehicles vs Buildings / Fences / Gazebo / Sidewalk ---
+        if f % 4 == 0 or f in (1085, 1148):
+            veh_eval = {}
+            for vname, vms in veh_groups.items():
+                vbbs = [_world_bbox(m, dg) for m in vms]
+                vbbs = [b for b in vbbs if b is not None]
+                if not vbbs:
+                    continue
+                vmn = Vector((min(b[0].x for b in vbbs), min(b[0].y for b in vbbs), min(b[0].z for b in vbbs)))
+                vmx = Vector((max(b[1].x for b in vbbs), max(b[1].y for b in vbbs), max(b[1].z for b in vbbs)))
+                veh_eval[vname] = ((vmn, vmx), vms)
+
+            vnames = sorted(veh_eval.keys())
+            for i in range(len(vnames)):
+                va = vnames[i]
+                bba, msa = veh_eval[va]
+                for j in range(i + 1, len(vnames)):
+                    vb = vnames[j]
+                    bbb, msb = veh_eval[vb]
+                    d_ab = _aabb_min_dist(bba, bbb)
+                    if d_ab < car_clearance["min_car_to_car_m"]:
+                        car_clearance["min_car_to_car_m"] = round(d_ab, 4)
+                    if _aabb_overlap(bba, bbb):
+                        # Confirm with exact BVHTree
+                        hit_exact = False
+                        for ma in msa:
+                            ba_t = _eval_world_bvh(ma, dg)
+                            if ba_t is None:
+                                continue
+                            for mb in msb:
+                                bb_t = _eval_world_bvh(mb, dg)
+                                if bb_t and ba_t.overlap(bb_t):
+                                    hit_exact = True
+                                    break
+                            if hit_exact:
+                                break
+                        if hit_exact:
+                            e_issues.setdefault(f"{va} <-> {vb}", []).append(f)
+                            if f"{va}<->{vb}@f{f}" not in car_clearance["car_vs_car_overlaps"]:
+                                car_clearance["car_vs_car_overlaps"].append(f"{va}<->{vb}@f{f}")
+
+                # Vehicle vs Static Environment (buildings, low fences, gazebo, sidewalk curbs, lamps, planters)
+                for so, sbvh in cur_static_bvh.items():
+                    if so.name in ground_names and not so.name.startswith(("SidewalkSeg_", "SD_Sidewalk")):
+                        continue
+                    sbb = cur_static_bb[so]
+                    d_se = _aabb_min_dist(bba, sbb)
+                    if d_se < car_clearance["min_car_to_env_m"] and not so.name.startswith("ThimphuManhole_"):
+                        car_clearance["min_car_to_env_m"] = round(d_se, 4)
+                    if _aabb_overlap(bba, sbb):
+                        for ma in msa:
+                            ba_t = _eval_world_bvh(ma, dg)
+                            if ba_t and ba_t.overlap(sbvh):
+                                e_issues.setdefault(f"{va} <-> {so.name}", []).append(f)
+                                if f"{va}<->{so.name}@f{f}" not in car_clearance["car_vs_env_overlaps"]:
+                                    car_clearance["car_vs_env_overlaps"].append(f"{va}<->{so.name}@f{f}")
+                                break
+
+    # --- TEST D2: 2D Screen Occlusion Check — Do Front Gazebo Pillars Block Tashi's Face/Hat at @36.2s (f=1085) & @38.3s (f=1148)? ---
+    pillar_face_occ = {}
+    tashi_o = bpy.data.objects.get("Char_tashi")
+    if cam and tashi_o and not _is_hidden(tashi_o):
+        for fr in (1085, 1148):
+            scene.frame_set(fr)
+            dg_o = bpy.context.evaluated_depsgraph_get()
+            tpos = tashi_o.evaluated_get(dg_o).matrix_world.translation
+            # Tashi head + peaked cap box in world space (width +/-0.20m, height +1.30..+1.90m)
+            face_pts = [
+                world_to_camera_view(scene, cam, Vector((tpos.x + dx, tpos.y + dy, tpos.z + dz)))
+                for dx in (-0.18, 0.18) for dy in (-0.18, 0.18) for dz in (1.30, 1.88)
+            ]
+            fu0, fu1 = min(p.x for p in face_pts), max(p.x for p in face_pts)
+            fv0, fv1 = min(p.y for p in face_pts), max(p.y for p in face_pts)
+            fz_cam = min(p.z for p in face_pts)
+            hits = []
+            for co_p in booth_col_objs:
+                cp = [world_to_camera_view(scene, cam, co_p.evaluated_get(dg_o).matrix_world @ Vector(c)) for c in co_p.evaluated_get(dg_o).bound_box]
+                cu0, cu1 = min(p.x for p in cp), max(p.x for p in cp)
+                cv0, cv1 = min(p.y for p in cp), max(p.y for p in cp)
+                cz_min = min(p.z for p in cp)
+                # Only counts if pillar is IN FRONT OF Tashi (closer to camera than Tashi!) and overlaps face 2D box
+                if cz_min < fz_cam and cu1 >= fu0 and cu0 <= fu1 and cv1 >= fv0 and cv0 <= fv1:
+                    hits.append({"obj": co_p.name, "ndc_u": [round(cu0, 3), round(cu1, 3)], "depth_front_m": round(fz_cam - cz_min, 3)})
+            pillar_face_occ[f"f{fr}"] = {
+                "tashi_face_u": [round(fu0, 3), round(fu1, 3)],
+                "tashi_face_v": [round(fv0, 3), round(fv1, 3)],
+                "front_pillar_hits": hits,
+                "clear_ok": len(hits) == 0,
+            }
+
+    def _fmt(flist):
+        return {"count": len(flist), "first": min(flist), "last": max(flist), "sample": flist[:8]}
+
+    report["A_bvh_overlaps"] = {k: _fmt(v) for k, v in sorted(a_overlaps.items())}
+    report["B_ground_contact"] = b_stats
+    report["C_char_prop_clearance"] = c_violations
+    report["D_camera_near_clip"] = {
+        "clip_start_m": round(clip_start, 4),
+        "clip_start_ok": clip_start >= 0.1,
+        "intrusion_count": len(d_issues),
+        "intrusions_sample": d_issues[:10],
+        "_pillar_vs_tashi_face_2d": pillar_face_occ,
+    }
+    report["E_moving_props"] = {k: _fmt(v) for k, v in sorted(e_issues.items())}
+    report["E_moving_props"]["_tashi_head_vs_gazebo"] = tashi_head_clear
+    report["E_moving_props"]["_tashi_arms_vs_gazebo"] = tashi_arm_clear
+    report["E_moving_props"]["_vehicles_clearance"] = car_clearance
+    return report
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     ap = argparse.ArgumentParser()
@@ -920,6 +1301,13 @@ def main():
             kw["enable_sd_upgrade"] = (not args.no_sd)
         sc, _ = scene_02_coober.build_scene(**kw)
         rep = run_coober_audit(sc, start_f=720, end_f=862, step=args.step, label=args.label)
+    elif args.scene == "scene_03_thimphu":
+        import scene_03_thimphu
+        kw = dict(width=540, height=960, samples=6, frames_for_sprites=[1085, 1148], single_frame_override=1085)
+        if "enable_sd_upgrade" in inspect.signature(scene_03_thimphu.build_scene).parameters:
+            kw["enable_sd_upgrade"] = (not args.no_sd)
+        sc, _ = scene_03_thimphu.build_scene(**kw)
+        rep = run_thimphu_audit(sc, start_f=862, end_f=1202, step=args.step, label=args.label)
     else:
         raise ValueError(f"Unsupported scene: {args.scene}")
 
