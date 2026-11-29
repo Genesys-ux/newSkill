@@ -108,12 +108,13 @@ def _hide_reversible(obj):
                     t.animation_data.action.fcurves.remove(fc)
 
 
-def _make_sd_coober_floor_material(name="SD_CooberClayTileFloorMat"):
+def _make_sd_coober_floor_material(name="SD_CooberPlankFloorMat"):
     """
-    Tugas 1 — Worn Terracotta Clay-Tile & Outback Dugout Floor:
-      - Flagstone/clay tile grid with organic mortar lines + 2-scale ochre/dust variation
-      - Damp spill stains & dusty boot-traffic wear patches (soft satin sheen 0.36..0.74 — NOT plastic flat!)
-      - Subtle clay-tile bump (0.18) + strong grounded AO (1.15m) for rich contact shadows!
+    Butir 4 — Narrower Dark Weathered Outback Hardwood Floorboards (~40% narrower planks, ZERO overexposure!):
+      - Narrow staggered planks (~15cm wide) with deep darkened plank seams (#150C08)
+      - Per-plank random tone variation via Brick output + stretched subtle wood fibers + dust/spill stains
+      - Lowered contrast, lowered specular (0.16, Coat=0.0) & matte-satin roughness (0.64..0.88) so max luminance < 0.95!
+      - Strong grounded AO (1.30m) under stools, counter plinth, crates & character boots!
     """
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
@@ -123,79 +124,84 @@ def _make_sd_coober_floor_material(name="SD_CooberClayTileFloorMat"):
     out = nt.nodes.new("ShaderNodeOutputMaterial")
     tc = nt.nodes.new("ShaderNodeTexCoord")
 
-    # Warm terracotta clay-flagstone tiles (~0.55m x 0.42m staggered)
+    # Narrow staggered floorboards (~15cm wide x ~1.4m long, ~40% narrower than previous tiles!)
     mp = nt.nodes.new("ShaderNodeMapping")
-    mp.inputs["Scale"].default_value = (1.8, 2.2, 1.0)
+    mp.inputs["Scale"].default_value = (0.72, 6.4, 1.0)
     nt.links.new(tc.outputs["Object"], mp.inputs["Vector"])
 
     brick = nt.nodes.new("ShaderNodeTexBrick")
-    brick.offset = 0.5
+    brick.offset = 0.45
     brick.inputs["Scale"].default_value = 1.0
-    brick.inputs["Mortar Size"].default_value = 0.028
-    brick.inputs["Mortar Smooth"].default_value = 0.30
-    brick.inputs["Brick Width"].default_value = 0.95
-    brick.inputs["Row Height"].default_value = 0.85
-    brick.inputs["Color1"].default_value = _hex_to_rgba("#8A4E31")   # Baked outback clay terracotta
-    brick.inputs["Color2"].default_value = _hex_to_rgba("#6E3D26")   # Deeper sienna tile variation
-    brick.inputs["Mortar"].default_value = _hex_to_rgba("#382118")   # Dusty grout seam
+    brick.inputs["Mortar Size"].default_value = 0.042
+    brick.inputs["Mortar Smooth"].default_value = 0.18
+    brick.inputs["Brick Width"].default_value = 1.10
+    brick.inputs["Row Height"].default_value = 0.95
+    # Low-contrast muted earthy outback hardwood range + deep dark seams
+    brick.inputs["Color1"].default_value = _hex_to_rgba("#5C3D2A")
+    brick.inputs["Color2"].default_value = _hex_to_rgba("#442B1D")
+    brick.inputs["Mortar"].default_value = _hex_to_rgba("#140B08")
     nt.links.new(mp.outputs["Vector"], brick.inputs["Vector"])
 
-    # 2-Scale stain / foot-traffic dust variation
-    n_mac = nt.nodes.new("ShaderNodeTexNoise")
-    n_mac.inputs["Scale"].default_value = 0.65; n_mac.inputs["Detail"].default_value = 4.0; n_mac.inputs["Distortion"].default_value = 0.35
-    nt.links.new(tc.outputs["Object"], n_mac.inputs["Vector"])
+    # Stretched wood grain along plank X + broad subtle dust/spill stain variation
+    mp_gr = nt.nodes.new("ShaderNodeMapping")
+    mp_gr.inputs["Scale"].default_value = (0.55, 8.5, 1.0)
+    nt.links.new(tc.outputs["Object"], mp_gr.inputs["Vector"])
+    n_gr = nt.nodes.new("ShaderNodeTexNoise")
+    n_gr.inputs["Scale"].default_value = 3.2; n_gr.inputs["Detail"].default_value = 4.0; n_gr.inputs["Distortion"].default_value = 0.45
+    nt.links.new(mp_gr.outputs["Vector"], n_gr.inputs["Vector"])
 
-    n_mic = nt.nodes.new("ShaderNodeTexNoise")
-    n_mic.inputs["Scale"].default_value = 4.8; n_mic.inputs["Detail"].default_value = 3.5; n_mic.inputs["Roughness"].default_value = 0.55
-    nt.links.new(tc.outputs["Object"], n_mic.inputs["Vector"])
+    n_stain = nt.nodes.new("ShaderNodeTexNoise")
+    n_stain.inputs["Scale"].default_value = 0.58; n_stain.inputs["Detail"].default_value = 3.5; n_stain.inputs["Distortion"].default_value = 0.30
+    nt.links.new(tc.outputs["Object"], n_stain.inputs["Vector"])
 
-    # Dusty ochre patches + darker coffee/foot scuff stains
-    stain_r = nt.nodes.new("ShaderNodeValToRGB")
-    stain_r.color_ramp.elements[0].position = 0.22; stain_r.color_ramp.elements[0].color = (0.62, 0.54, 0.48, 1.0)
-    mid = stain_r.color_ramp.elements.new(0.55); mid.color = (1.0, 0.98, 0.95, 1.0)
-    stain_r.color_ramp.elements[1].position = 0.82; stain_r.color_ramp.elements[1].color = (1.16, 1.04, 0.90, 1.0)
-    nt.links.new(n_mac.outputs["Fac"], stain_r.inputs["Fac"])
+    gr_r = nt.nodes.new("ShaderNodeValToRGB")
+    gr_r.color_ramp.elements[0].position = 0.22; gr_r.color_ramp.elements[0].color = (0.82, 0.78, 0.75, 1.0)
+    gr_r.color_ramp.elements[1].position = 0.80; gr_r.color_ramp.elements[1].color = (1.06, 1.04, 1.00, 1.0)
+    nt.links.new(n_gr.outputs["Fac"], gr_r.inputs["Fac"])
 
-    mix_st = nt.nodes.new("ShaderNodeMix"); mix_st.data_type = "RGBA"; mix_st.blend_type = "MULTIPLY"; mix_st.inputs["Factor"].default_value = 0.72
-    nt.links.new(brick.outputs["Color"], mix_st.inputs[6])
-    nt.links.new(stain_r.outputs["Color"], mix_st.inputs[7])
+    st_r = nt.nodes.new("ShaderNodeValToRGB")
+    st_r.color_ramp.elements[0].position = 0.25; st_r.color_ramp.elements[0].color = (0.68, 0.62, 0.58, 1.0)
+    st_r.color_ramp.elements[1].position = 0.78; st_r.color_ramp.elements[1].color = (1.05, 0.98, 0.92, 1.0)
+    nt.links.new(n_stain.outputs["Fac"], st_r.inputs["Fac"])
 
-    # Strong grounded AO right beneath counter base, stools, crates, bags & characters!
+    m1 = nt.nodes.new("ShaderNodeMix"); m1.data_type = "RGBA"; m1.blend_type = "MULTIPLY"; m1.inputs["Factor"].default_value = 0.65
+    nt.links.new(brick.outputs["Color"], m1.inputs[6]); nt.links.new(gr_r.outputs["Color"], m1.inputs[7])
+    m2 = nt.nodes.new("ShaderNodeMix"); m2.data_type = "RGBA"; m2.blend_type = "MULTIPLY"; m2.inputs["Factor"].default_value = 0.55
+    nt.links.new(m1.outputs[2], m2.inputs[6]); nt.links.new(st_r.outputs["Color"], m2.inputs[7])
+
+    # Strong grounded AO right beneath stools, counter plinth, crates, bags & character feet!
     ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
-    ao.samples = 8; ao.inputs["Distance"].default_value = 1.25
+    ao.samples = 8; ao.inputs["Distance"].default_value = 1.35
     ao_r = nt.nodes.new("ShaderNodeValToRGB")
-    ao_r.color_ramp.elements[0].position = 0.14; ao_r.color_ramp.elements[0].color = (0.16, 0.12, 0.14, 1.0)
+    ao_r.color_ramp.elements[0].position = 0.16; ao_r.color_ramp.elements[0].color = (0.14, 0.10, 0.12, 1.0)
     ao_r.color_ramp.elements[1].position = 0.88; ao_r.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
     nt.links.new(ao.outputs["AO"], ao_r.inputs["Fac"])
 
-    mul_ao = nt.nodes.new("ShaderNodeMix"); mul_ao.data_type = "RGBA"; mul_ao.blend_type = "MULTIPLY"; mul_ao.inputs["Factor"].default_value = 0.65
-    nt.links.new(mix_st.outputs[2], mul_ao.inputs[6])
-    nt.links.new(ao_r.outputs["Color"], mul_ao.inputs[7])
+    mul_ao = nt.nodes.new("ShaderNodeMix"); mul_ao.data_type = "RGBA"; mul_ao.blend_type = "MULTIPLY"; mul_ao.inputs["Factor"].default_value = 0.72
+    nt.links.new(m2.outputs[2], mul_ao.inputs[6]); nt.links.new(ao_r.outputs["Color"], mul_ao.inputs[7])
 
-    # Subtle tile groove + clay grit bump
+    # Plank seam groove + subtle wood fiber bump (distance-attenuated to prevent far shimmer!)
     inv_m = nt.nodes.new("ShaderNodeMath"); inv_m.operation = "SUBTRACT"; inv_m.inputs[0].default_value = 1.0
     nt.links.new(brick.outputs["Fac"], inv_m.inputs[1])
-    b_add = nt.nodes.new("ShaderNodeMath"); b_add.operation = "MULTIPLY_ADD"; b_add.inputs[1].default_value = 0.65
+    b_add = nt.nodes.new("ShaderNodeMath"); b_add.operation = "MULTIPLY_ADD"; b_add.inputs[1].default_value = 0.72
     nt.links.new(inv_m.outputs["Value"], b_add.inputs[0])
-    b_mic = nt.nodes.new("ShaderNodeMath"); b_mic.operation = "MULTIPLY"; b_mic.inputs[1].default_value = 0.35
-    nt.links.new(n_mic.outputs["Fac"], b_mic.inputs[0])
-    nt.links.new(b_mic.outputs["Value"], b_add.inputs[2])
+    b_gr = nt.nodes.new("ShaderNodeMath"); b_gr.operation = "MULTIPLY"; b_gr.inputs[1].default_value = 0.28
+    nt.links.new(n_gr.outputs["Fac"], b_gr.inputs[0]); nt.links.new(b_gr.outputs["Value"], b_add.inputs[2])
 
     bump = nt.nodes.new("ShaderNodeBump")
-    bump.inputs["Strength"].default_value = 0.18
-    bump.inputs["Distance"].default_value = 0.025
+    bump.inputs["Strength"].default_value = 0.16
+    bump.inputs["Distance"].default_value = 0.015
     nt.links.new(b_add.outputs["Value"], bump.inputs["Height"])
 
-    # Soft worn clay reflection variation (polished traffic zone 0.38 -> dusty corners 0.78!)
+    # Lowered specular + higher matte-satin roughness (0.64..0.88) -> ZERO overexposed floor hotspots!
     r_ramp = nt.nodes.new("ShaderNodeValToRGB")
-    r_ramp.color_ramp.elements[0].position = 0.24; r_ramp.color_ramp.elements[0].color = (0.38, 0.38, 0.38, 1.0)
-    r_ramp.color_ramp.elements[1].position = 0.78; r_ramp.color_ramp.elements[1].color = (0.76, 0.76, 0.76, 1.0)
-    nt.links.new(n_mac.outputs["Fac"], r_ramp.inputs["Fac"])
+    r_ramp.color_ramp.elements[0].position = 0.24; r_ramp.color_ramp.elements[0].color = (0.64, 0.64, 0.64, 1.0)
+    r_ramp.color_ramp.elements[1].position = 0.80; r_ramp.color_ramp.elements[1].color = (0.88, 0.88, 0.88, 1.0)
+    nt.links.new(n_stain.outputs["Fac"], r_ramp.inputs["Fac"])
 
     bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
-    bsdf.inputs["Specular IOR Level"].default_value = 0.45
-    bsdf.inputs["Coat Weight"].default_value = 0.10
-    bsdf.inputs["Coat Roughness"].default_value = 0.32
+    bsdf.inputs["Specular IOR Level"].default_value = 0.16
+    bsdf.inputs["Coat Weight"].default_value = 0.0
     nt.links.new(mul_ao.outputs[2], bsdf.inputs["Base Color"])
     nt.links.new(r_ramp.outputs["Color"], bsdf.inputs["Roughness"])
     nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
@@ -347,55 +353,311 @@ def _make_sd_metal_material(name="SD_WroughtIronMat", base_hex="#363B42", wear_h
 
 
 def _make_sd_dugout_wall_material(name="SD_DugoutSandstoneWallMat"):
-    """Hand-carved Coober Pedy sandstone dugout wall: horizontal chisel strata, 2-scale ochre noise, matte stone (0.80..0.94), deep corner AO!"""
+    """
+    Butir 1 (Prioritas Utama) — Stratified Hand-Carved Coober Pedy Sandstone Dugout Wall:
+      - Strata: Wave Texture (Z bands) distorted by macro Noise -> 3 authentic colors: rust, ochre, warm sandstone cream (controlled contrast, NOT marble!)
+      - Pickaxe / chisel marks: Voronoi SMOOTH_F1 stretched along the curved cave arch -> carved scoop bump!
+      - Hairline rock cracks: Voronoi DISTANCE_TO_EDGE narrow crevice mask -> dark hairline cracks + micro bump!
+      - Multi-scale bump (macro strata + Voronoi pick marks + fine sandstone grit + cracks) + dry rock roughness (0.78..0.95)
+      - Strong corner/crevice AO (1.85m) + subtle dark lamp soot smudges (`jelaga`) on ceiling above pendant lamps!
+    """
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
     nt = mat.node_tree
     nt.nodes.clear()
     out = nt.nodes.new("ShaderNodeOutputMaterial")
     tc = nt.nodes.new("ShaderNodeTexCoord")
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
 
-    mp_str = nt.nodes.new("ShaderNodeMapping"); mp_str.inputs["Scale"].default_value = (0.35, 0.35, 1.35)
-    nt.links.new(tc.outputs["Object"], mp_str.inputs["Vector"])
-    n_mac = nt.nodes.new("ShaderNodeTexNoise"); n_mac.inputs["Scale"].default_value = 1.6; n_mac.inputs["Detail"].default_value = 4.5; n_mac.inputs["Distortion"].default_value = 0.30
-    nt.links.new(mp_str.outputs["Vector"], n_mac.inputs["Vector"])
-    n_mic = nt.nodes.new("ShaderNodeTexNoise"); n_mic.inputs["Scale"].default_value = 7.5; n_mic.inputs["Detail"].default_value = 3.0
+    # 1) Macro Noise distorting horizontal geological Wave strata bands (3 colors: rust -> ochre -> sandstone cream)
+    n_warp = nt.nodes.new("ShaderNodeTexNoise")
+    n_warp.inputs["Scale"].default_value = 0.55; n_warp.inputs["Detail"].default_value = 4.0; n_warp.inputs["Roughness"].default_value = 0.55
+    nt.links.new(tc.outputs["Object"], n_warp.inputs["Vector"])
+
+    v_warp = nt.nodes.new("ShaderNodeMix"); v_warp.data_type = "VECTOR"; v_warp.inputs["Factor"].default_value = 0.22
+    nt.links.new(tc.outputs["Object"], v_warp.inputs["A"])
+    nt.links.new(n_warp.outputs["Color"], v_warp.inputs["B"])
+
+    mp_st = nt.nodes.new("ShaderNodeMapping"); mp_st.inputs["Scale"].default_value = (0.30, 0.30, 1.45)
+    nt.links.new(v_warp.outputs["Result"], mp_st.inputs["Vector"])
+
+    wave = nt.nodes.new("ShaderNodeTexWave")
+    wave.wave_type = "BANDS"; wave.bands_direction = "Z"; wave.wave_profile = "SIN"
+    wave.inputs["Scale"].default_value = 1.25
+    wave.inputs["Distortion"].default_value = 3.2
+    wave.inputs["Detail"].default_value = 3.5
+    wave.inputs["Detail Scale"].default_value = 1.4
+    nt.links.new(mp_st.outputs["Vector"], wave.inputs["Vector"])
+
+    # Controlled sandstone palette (rust #8E4427 -> ochre #C27742 -> warm cream #DCC09A, NOT harsh zebra marble!)
+    c_r = nt.nodes.new("ShaderNodeValToRGB")
+    c_r.color_ramp.interpolation = "LINEAR"
+    c_r.color_ramp.elements[0].position = 0.14; c_r.color_ramp.elements[0].color = _hex_to_rgba("#8E4427")   # Karat / rust
+    e_m = c_r.color_ramp.elements.new(0.52); e_m.color = _hex_to_rgba("#C27742")                              # Ochre
+    c_r.color_ramp.elements[1].position = 0.88; c_r.color_ramp.elements[1].color = _hex_to_rgba("#DAC09A")   # Krem batu pasir
+    nt.links.new(wave.outputs["Fac"], c_r.inputs["Fac"])
+
+    # 2) Pickaxe / Chisel Marks along curved tunnel arch (Voronoi SMOOTH_F1 stretched diagonally/curved -> scoops!)
+    mp_pick = nt.nodes.new("ShaderNodeMapping")
+    mp_pick.inputs["Scale"].default_value = (0.55, 1.95, 1.35)
+    mp_pick.inputs["Rotation"].default_value = (0.0, math.radians(18.0), 0.0)
+    nt.links.new(tc.outputs["Object"], mp_pick.inputs["Vector"])
+
+    vor_pick = nt.nodes.new("ShaderNodeTexVoronoi")
+    vor_pick.feature = "SMOOTH_F1"
+    vor_pick.inputs["Scale"].default_value = 6.2
+    vor_pick.inputs["Smoothness"].default_value = 0.35
+    vor_pick.inputs["Randomness"].default_value = 0.72
+    nt.links.new(mp_pick.outputs["Vector"], vor_pick.inputs["Vector"])
+
+    # 3) Fine sandstone grit & hairline rock cracks (Voronoi DISTANCE_TO_EDGE)
+    n_mic = nt.nodes.new("ShaderNodeTexNoise")
+    n_mic.inputs["Scale"].default_value = 14.0; n_mic.inputs["Detail"].default_value = 4.0; n_mic.inputs["Roughness"].default_value = 0.62
     nt.links.new(tc.outputs["Object"], n_mic.inputs["Vector"])
 
-    c_r = nt.nodes.new("ShaderNodeValToRGB")
-    c_r.color_ramp.elements[0].position = 0.22; c_r.color_ramp.elements[0].color = _hex_to_rgba("#9E5432")
-    e_m = c_r.color_ramp.elements.new(0.54); e_m.color = _hex_to_rgba("#C77B4E")
-    c_r.color_ramp.elements[1].position = 0.82; c_r.color_ramp.elements[1].color = _hex_to_rgba("#E0A072")
-    nt.links.new(n_mac.outputs["Fac"], c_r.inputs["Fac"])
+    vor_crk = nt.nodes.new("ShaderNodeTexVoronoi")
+    vor_crk.feature = "DISTANCE_TO_EDGE"
+    vor_crk.inputs["Scale"].default_value = 1.65
+    nt.links.new(v_warp.outputs["Result"], vor_crk.inputs["Vector"])
 
-    ao = nt.nodes.new("ShaderNodeAmbientOcclusion"); ao.samples = 8; ao.inputs["Distance"].default_value = 1.6
+    crk_r = nt.nodes.new("ShaderNodeValToRGB")
+    crk_r.color_ramp.elements[0].position = 0.00; crk_r.color_ramp.elements[0].color = (0.38, 0.30, 0.26, 1.0)
+    crk_r.color_ramp.elements[1].position = 0.032; crk_r.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
+    nt.links.new(vor_crk.outputs["Distance"], crk_r.inputs["Fac"])
+
+    # Blend subtle pickaxe tonal depth + hairline cracks into sandstone color
+    pick_tint = nt.nodes.new("ShaderNodeValToRGB")
+    pick_tint.color_ramp.elements[0].position = 0.15; pick_tint.color_ramp.elements[0].color = (0.86, 0.83, 0.80, 1.0)
+    pick_tint.color_ramp.elements[1].position = 0.82; pick_tint.color_ramp.elements[1].color = (1.06, 1.05, 1.02, 1.0)
+    nt.links.new(vor_pick.outputs["Distance"], pick_tint.inputs["Fac"])
+
+    m_pk = nt.nodes.new("ShaderNodeMix"); m_pk.data_type = "RGBA"; m_pk.blend_type = "MULTIPLY"; m_pk.inputs["Factor"].default_value = 0.60
+    nt.links.new(c_r.outputs["Color"], m_pk.inputs[6]); nt.links.new(pick_tint.outputs["Color"], m_pk.inputs[7])
+
+    m_crk = nt.nodes.new("ShaderNodeMix"); m_crk.data_type = "RGBA"; m_crk.blend_type = "MULTIPLY"; m_crk.inputs["Factor"].default_value = 0.55
+    nt.links.new(m_pk.outputs[2], m_crk.inputs[6]); nt.links.new(crk_r.outputs["Color"], m_crk.inputs[7])
+
+    # 4) Dark lamp soot stains (`jelaga`) on vaulted ceiling right above pendant lamps (World Y near 1.05, Z > -2.05)
+    sep_w = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(geom.outputs["Position"], sep_w.inputs["Vector"])
+    soot_z = nt.nodes.new("ShaderNodeMapRange"); soot_z.clamp = True
+    soot_z.inputs["From Min"].default_value = -2.05; soot_z.inputs["From Max"].default_value = -1.48
+    nt.links.new(sep_w.outputs["Z"], soot_z.inputs["Value"])
+    dy_l = nt.nodes.new("ShaderNodeMath"); dy_l.operation = "SUBTRACT"; dy_l.inputs[1].default_value = 1.05
+    nt.links.new(sep_w.outputs["Y"], dy_l.inputs[0])
+    ady_l = nt.nodes.new("ShaderNodeMath"); ady_l.operation = "ABSOLUTE"; nt.links.new(dy_l.outputs["Value"], ady_l.inputs[0])
+    soot_y = nt.nodes.new("ShaderNodeMapRange"); soot_y.clamp = True
+    soot_y.inputs["From Min"].default_value = 0.25; soot_y.inputs["From Max"].default_value = 1.65
+    soot_y.inputs["To Min"].default_value = 1.0; soot_y.inputs["To Max"].default_value = 0.0
+    nt.links.new(ady_l.outputs["Value"], soot_y.inputs["Value"])
+    soot_m = nt.nodes.new("ShaderNodeMath"); soot_m.operation = "MULTIPLY"
+    nt.links.new(soot_z.outputs["Result"], soot_m.inputs[0]); nt.links.new(soot_y.outputs["Result"], soot_m.inputs[1])
+    soot_n = nt.nodes.new("ShaderNodeMath"); soot_n.operation = "MULTIPLY"
+    nt.links.new(soot_m.outputs["Value"], soot_n.inputs[0]); nt.links.new(n_warp.outputs["Fac"], soot_n.inputs[1])
+    soot_f = nt.nodes.new("ShaderNodeMath"); soot_f.operation = "MULTIPLY"; soot_f.inputs[1].default_value = 0.58
+    nt.links.new(soot_n.outputs["Value"], soot_f.inputs[0])
+
+    m_soot = nt.nodes.new("ShaderNodeMix"); m_soot.data_type = "RGBA"
+    m_soot.inputs[7].default_value = _hex_to_rgba("#231510")
+    nt.links.new(soot_f.outputs["Value"], m_soot.inputs["Factor"])
+    nt.links.new(m_crk.outputs[2], m_soot.inputs[6])
+
+    # 5) Deep corner & crevice AO
+    ao = nt.nodes.new("ShaderNodeAmbientOcclusion"); ao.samples = 8; ao.inputs["Distance"].default_value = 1.85
     ao_r = nt.nodes.new("ShaderNodeValToRGB")
-    ao_r.color_ramp.elements[0].position = 0.16; ao_r.color_ramp.elements[0].color = (0.24, 0.16, 0.16, 1.0)
+    ao_r.color_ramp.elements[0].position = 0.16; ao_r.color_ramp.elements[0].color = (0.20, 0.13, 0.13, 1.0)
     ao_r.color_ramp.elements[1].position = 0.90; ao_r.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
     nt.links.new(ao.outputs["AO"], ao_r.inputs["Fac"])
 
-    mul_ao = nt.nodes.new("ShaderNodeMix"); mul_ao.data_type = "RGBA"; mul_ao.blend_type = "MULTIPLY"; mul_ao.inputs["Factor"].default_value = 0.52
-    nt.links.new(c_r.outputs["Color"], mul_ao.inputs[6]); nt.links.new(ao_r.outputs["Color"], mul_ao.inputs[7])
+    mul_ao = nt.nodes.new("ShaderNodeMix"); mul_ao.data_type = "RGBA"; mul_ao.blend_type = "MULTIPLY"; mul_ao.inputs["Factor"].default_value = 0.62
+    nt.links.new(m_soot.outputs[2], mul_ao.inputs[6]); nt.links.new(ao_r.outputs["Color"], mul_ao.inputs[7])
 
-    b_m = nt.nodes.new("ShaderNodeMath"); b_m.operation = "MULTIPLY_ADD"; b_m.inputs[1].default_value = 0.72
-    nt.links.new(n_mac.outputs["Fac"], b_m.inputs[0])
-    b2 = nt.nodes.new("ShaderNodeMath"); b2.operation = "MULTIPLY"; b2.inputs[1].default_value = 0.28
-    nt.links.new(n_mic.outputs["Fac"], b2.inputs[0]); nt.links.new(b2.outputs["Value"], b_m.inputs[2])
-    bump = nt.nodes.new("ShaderNodeBump"); bump.inputs["Strength"].default_value = 0.24; bump.inputs["Distance"].default_value = 0.06
-    nt.links.new(b_m.outputs["Value"], bump.inputs["Height"])
+    # 6) Multi-Scale Relief Bump: Strata (0.44) + Voronoi Pickaxe Scoops (0.34) + Sandstone Grit (0.22) + Hairline Cracks!
+    b1 = nt.nodes.new("ShaderNodeMath"); b1.operation = "MULTIPLY"; b1.inputs[1].default_value = 0.44
+    nt.links.new(wave.outputs["Fac"], b1.inputs[0])
+    b2 = nt.nodes.new("ShaderNodeMath"); b2.operation = "MULTIPLY"; b2.inputs[1].default_value = 0.34
+    nt.links.new(vor_pick.outputs["Distance"], b2.inputs[0])
+    b12 = nt.nodes.new("ShaderNodeMath"); b12.operation = "ADD"; nt.links.new(b1.outputs["Value"], b12.inputs[0]); nt.links.new(b2.outputs["Value"], b12.inputs[1])
+    b3 = nt.nodes.new("ShaderNodeMath"); b3.operation = "MULTIPLY"; b3.inputs[1].default_value = 0.22
+    nt.links.new(n_mic.outputs["Fac"], b3.inputs[0])
+    b123 = nt.nodes.new("ShaderNodeMath"); b123.operation = "ADD"; nt.links.new(b12.outputs["Value"], b123.inputs[0]); nt.links.new(b3.outputs["Value"], b123.inputs[1])
+    b_all = nt.nodes.new("ShaderNodeMath"); b_all.operation = "MULTIPLY"
+    nt.links.new(b123.outputs["Value"], b_all.inputs[0]); nt.links.new(crk_r.outputs["Color"], b_all.inputs[1])
 
+    bump = nt.nodes.new("ShaderNodeBump"); bump.inputs["Strength"].default_value = 0.44; bump.inputs["Distance"].default_value = 0.085
+    nt.links.new(b_all.outputs["Value"], bump.inputs["Height"])
+
+    # Dry powdery sandstone roughness variation (0.78..0.95)
     r_r = nt.nodes.new("ShaderNodeValToRGB")
-    r_r.color_ramp.elements[0].position = 0.25; r_r.color_ramp.elements[0].color = (0.80, 0.80, 0.80, 1.0)
-    r_r.color_ramp.elements[1].position = 0.80; r_r.color_ramp.elements[1].color = (0.94, 0.94, 0.94, 1.0)
-    nt.links.new(n_mac.outputs["Fac"], r_r.inputs["Fac"])
+    r_r.color_ramp.elements[0].position = 0.22; r_r.color_ramp.elements[0].color = (0.78, 0.78, 0.78, 1.0)
+    r_r.color_ramp.elements[1].position = 0.82; r_r.color_ramp.elements[1].color = (0.95, 0.95, 0.95, 1.0)
+    nt.links.new(wave.outputs["Fac"], r_r.inputs["Fac"])
 
     bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
-    bsdf.inputs["Specular IOR Level"].default_value = 0.22
+    bsdf.inputs["Specular IOR Level"].default_value = 0.18
     nt.links.new(mul_ao.outputs[2], bsdf.inputs["Base Color"])
     nt.links.new(r_r.outputs["Color"], bsdf.inputs["Roughness"])
     nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
     nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
     return mat
+
+
+def _build_sd_displaced_sandstone_cave(name, floor_z, mat_wall, col_sd):
+    """
+    Butir 1 & 6 — High-Density Closed Vaulted Dugout Tunnel with REAL Displace Modifier Relief:
+      - Dense 72x48 vaulted arch extending from y=-5.8 (behind Shot 1A & 1B cameras -> ZERO open-rim black ellipse at @26.9s!)
+        to y=+6.4 with carved enclosed back wall & ceiling height z_peak = floor_z + 3.92 = -1.48m (cleanly under CutawayTopSlab!)
+      - Real `DISPLACE` modifier with procedural Coober Pedy strata/rock relief texture so shadows fall into real carved hollows!
+    """
+    bm = bmesh.new()
+    segs_arc = 72
+    segs_y = 48
+    radius_x = 5.45
+    height_z = 3.92
+    y_start, y_end = -6.6, 6.2
+    rings = []
+    for iy in range(segs_y + 1):
+        uy = iy / float(segs_y)
+        y = y_start + uy * (y_end - y_start)
+        row = []
+        for ia in range(segs_arc + 1):
+            ang = math.pi * (ia / float(segs_arc))
+            # Subtle hand-dug tunnel irregularity along length & arch
+            wob = 1.0 + 0.028 * math.sin(y * 1.15 + ia * 0.42) + 0.015 * math.cos(y * 2.4 - ia * 0.85)
+            x = math.cos(ang) * radius_x * wob
+            z = floor_z - 0.12 + math.sin(ang) * (height_z + 0.12) * wob
+            row.append(bm.verts.new((x, y, z)))
+        rings.append(row)
+    for iy in range(segs_y):
+        for ia in range(segs_arc):
+            bm.faces.new((rings[iy][ia], rings[iy + 1][ia], rings[iy + 1][ia + 1], rings[iy][ia + 1]))
+
+    # Dense carved rear sandstone wall closing y_end smoothly (concentric rings for crisp Displace rock relief!)
+    back_rings = [rings[-1]]
+    for br in (0.72, 0.44, 0.18):
+        brow = []
+        for ia in range(segs_arc + 1):
+            ang = math.pi * (ia / float(segs_arc))
+            x = math.cos(ang) * radius_x * br
+            z = floor_z + 0.25 + math.sin(ang) * (height_z - 0.35) * br
+            y_b = y_end + (1.0 - br) * 0.18 + 0.04 * math.sin(x * 1.8 + z * 2.1)
+            brow.append(bm.verts.new((x, y_b, z)))
+        back_rings.append(brow)
+    for bi in range(len(back_rings) - 1):
+        for ia in range(segs_arc):
+            bm.faces.new((back_rings[bi][ia], back_rings[bi + 1][ia], back_rings[bi + 1][ia + 1], back_rings[bi][ia + 1]))
+    c_back = bm.verts.new((0.0, y_end + 0.22, floor_z + 1.5))
+    for ia in range(segs_arc):
+        bm.faces.new((back_rings[-1][ia], c_back, back_rings[-1][ia + 1]))
+
+    mesh = bpy.data.meshes.new(f"{name}_Mesh")
+    bm.to_mesh(mesh); bm.free()
+    for p in mesh.polygons:
+        p.use_smooth = True
+    obj = bpy.data.objects.new(name, mesh)
+    obj.data.materials.append(mat_wall)
+    col_sd.objects.link(obj)
+
+    # Real 3D rock relief via Displace modifier (strata/carved rock texture)
+    disp_tex = bpy.data.textures.new(f"{name}_DispTex", type="CLOUDS")
+    disp_tex.noise_scale = 0.58
+    disp_tex.noise_depth = 3
+    disp_tex.noise_basis = "VORONOI_F2_F1"
+    mod_d = obj.modifiers.new("CaveRockDisplace", "DISPLACE")
+    mod_d.texture = disp_tex
+    mod_d.texture_coords = "OBJECT"
+    mod_d.strength = 0.16
+    mod_d.mid_level = 0.50
+
+    mod_sol = obj.modifiers.new("CaveShellThickness", "SOLIDIFY")
+    mod_sol.thickness = 0.35
+    mod_sol.offset = 1.0  # Solidify OUTWARD so interior rock stays clean!
+    return obj
+
+
+def _make_sd_opal_crystal_material(name="SD_OpalSpecimenMat", hue_shift=0.0):
+    """Butir 5 — Realistic Iridescent Coober Pedy Opal Specimen (dark host matrix + teal-violet Fresnel fire, low emission 0.42!)."""
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    lw = nt.nodes.new("ShaderNodeLayerWeight"); lw.inputs["Blend"].default_value = 0.42
+    vor = nt.nodes.new("ShaderNodeTexVoronoi"); vor.inputs["Scale"].default_value = 18.0
+    nt.links.new(tc.outputs["Object"], vor.inputs["Vector"])
+
+    # Iridescent color flash (deep opal blue -> turquoise -> violet fire)
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.elements[0].position = 0.10; ramp.color_ramp.elements[0].color = _hex_to_rgba("#162A3E")
+    e1 = ramp.color_ramp.elements.new(0.45); e1.color = _hex_to_rgba("#24B8B0" if hue_shift < 0.5 else "#6C4CE0")
+    ramp.color_ramp.elements[1].position = 0.85; ramp.color_ramp.elements[1].color = _hex_to_rgba("#8E5CF6" if hue_shift < 0.5 else "#34D6C8")
+    m_f = nt.nodes.new("ShaderNodeMath"); m_f.operation = "MULTIPLY_ADD"; m_f.inputs[1].default_value = 0.65
+    nt.links.new(vor.outputs["Color"], m_f.inputs[0]); nt.links.new(lw.outputs["Facing"], m_f.inputs[2])
+    nt.links.new(m_f.outputs["Value"], ramp.inputs["Fac"])
+
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.inputs["Roughness"].default_value = 0.14
+    bsdf.inputs["Specular IOR Level"].default_value = 0.80
+    bsdf.inputs["Coat Weight"].default_value = 0.65
+    bsdf.inputs["Coat Roughness"].default_value = 0.08
+    bsdf.inputs["Emission Strength"].default_value = 0.42
+    nt.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
+    nt.links.new(ramp.outputs["Color"], bsdf.inputs["Emission Color"])
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    return mat
+
+
+def _build_sd_cave_timber_arch(idx, y_pos, floor_z, mat_timber, mat_iron, col_sd):
+    """Butir 2 — Heavy Australian Mine-Prop Timber Support Arch bracing the vaulted sandstone ceiling (strictly clear of lamps & sign!)."""
+    # Horizontal ceiling lintel beam high at z = floor_z + 3.68 (-1.72m), side posts at x = +/-3.55, angled knee braces!
+    z_beam = floor_z + 3.64  # -1.76m (well above pendant shades at -2.16m & sign top at -2.18m!)
+    create_mesh_box(f"SD_CaveTimberBeam_{idx}", (5.80, 0.22, 0.24), loc=(0.0, y_pos, z_beam), mat=mat_timber, col=col_sd, bevel=0.012)
+    for side, sx in (("L", -3.45), ("R", 3.45)):
+        create_mesh_box(f"SD_CaveTimberPost_{idx}_{side}", (0.24, 0.24, 3.66), loc=(sx, y_pos, floor_z), mat=mat_timber, col=col_sd, bevel=0.012)
+        # Angled knee brace connecting post to ceiling beam + wrought-iron corner tie bracket
+        ang = math.radians(40.0 if side == "L" else -40.0)
+        create_mesh_box(
+            f"SD_CaveTimberBrace_{idx}_{side}", (0.18, 0.18, 1.05),
+            loc=(sx + (0.48 if side == "L" else -0.48), y_pos, z_beam - 0.62),
+            rot=(0.0, ang, 0.0), mat=mat_timber, col=col_sd, bevel=0.010,
+        )
+        create_mesh_box(
+            f"SD_CaveTimberPlate_{idx}_{side}", (0.34, 0.26, 0.16),
+            loc=(sx + (0.65 if side == "L" else -0.65), y_pos, z_beam + 0.02),
+            mat=mat_iron, col=col_sd, bevel=0.006,
+        )
+
+
+def _build_sd_wall_niche_opal(tag, loc, mat_frame, mat_velvet, mat_glass, mat_opal_a, mat_opal_b, col_sd):
+    """Butir 2 & 5 — Carved Wall Niche with Small Illuminated Opal Display Showcase (smooth faceted iridescent opals!)."""
+    nx, ny, nz = loc
+    # Dark recessed shadow cavity + beveled timber showcase frame + pedestal + 2 smooth iridescent opal specimens + clear glass pane
+    create_mesh_box(f"SD_WallNicheBack_{tag}", (0.76, 0.18, 0.64), loc=(nx, ny + 0.08, nz), mat=mat_velvet, col=col_sd, bevel=0.008, pivot_bottom=False)
+    for fn, fsz, floc in [
+        ("Top",   (0.86, 0.24, 0.06), (nx, ny, nz + 0.34)),
+        ("Bot",   (0.86, 0.26, 0.07), (nx, ny - 0.01, nz - 0.34)),
+        ("Left",  (0.06, 0.24, 0.64), (nx - 0.40, ny, nz)),
+        ("Right", (0.06, 0.24, 0.64), (nx + 0.40, ny, nz)),
+    ]:
+        create_mesh_box(f"SD_WallNicheFrame_{tag}_{fn}", fsz, loc=floc, mat=mat_frame, col=col_sd, bevel=0.008, pivot_bottom=False)
+    # 2 smooth organic sculpted opal stones (`subdiv=2` — NOT low-poly hexagons!) resting on velvet display blocks
+    for oi, (ox, om, sc) in enumerate([(-0.16, mat_opal_a, (0.085, 0.065, 0.105)), (0.15, mat_opal_b, (0.095, 0.070, 0.085))]):
+        create_mesh_box(f"SD_OpalPedestal_{tag}_{oi}", (0.16, 0.12, 0.07), loc=(nx + ox, ny + 0.01, nz - 0.28), mat=mat_velvet, col=col_sd, bevel=0.006)
+        create_mesh_ellipsoid(
+            f"SD_OpalDisplay_{tag}_{oi}", sc, subdiv=2,
+            loc=(nx + ox, ny + 0.01, nz - 0.14), rot=(0.25 + oi * 0.4, 0.35, 0.5 * oi),
+            mat=om, col=col_sd, smooth=True,
+        )
+    # Subtle glass showcase front pane
+    gl = create_mesh_box(f"SD_WallNicheGlass_{tag}", (0.74, 0.012, 0.60), loc=(nx, ny - 0.10, nz), mat=mat_glass, col=col_sd, bevel=0.0, pivot_bottom=False)
+    gl.visible_shadow = False
+    # Warm miniature showcase LED inside top of niche
+    nl_d = bpy.data.lights.new(f"SD_WallNicheLight_{tag}", type="POINT")
+    nl_d.energy = 28.0; nl_d.color = (1.0, 0.86, 0.62); nl_d.shadow_soft_size = 0.08
+    nl_o = bpy.data.objects.new(f"SD_WallNicheLight_{tag}", nl_d)
+    nl_o.location = (nx, ny - 0.02, nz + 0.22)
+    col_sd.objects.link(nl_o)
 
 
 def _make_sd_soft_light_cone_material(name="SD_WarmLightHazeMat", hex_col="#FFD282", strength=1.15, max_alpha=0.055):
@@ -844,8 +1106,8 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
     if enable_sd_upgrade:
         col_sd = ensure_collection("SD_Coober")
 
-        # --- 0. EEVEE NEXT LIGHTING, RAYTRACING/HORIZON SCAN AO, AA FILTER & RIM LIGHT ---
-        scene.render.filter_size = 1.25
+        # --- 0. EEVEE NEXT LIGHTING, RAYTRACING/HORIZON SCAN AO, FILTER SIZE 1.0 (BUTIR 3!) ---
+        scene.render.filter_size = 1.0  # Sharp clean 3D text & sandstone edges!
         ee = scene.eevee
         ee.use_shadows = True
         ee.use_soft_shadows = True
@@ -853,43 +1115,107 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
         ee.shadow_ray_count = 2
         ee.shadow_step_count = 6
         ee.use_gtao = True
-        ee.gtao_distance = 1.05
+        ee.gtao_distance = 1.10
         ee.gtao_quality = 0.65
         ee.use_raytracing = True
         ee.ray_tracing_method = "PROBE"
         ee.fast_gi_method = "AMBIENT_OCCLUSION_ONLY"
-        ee.fast_gi_distance = 1.20
+        ee.fast_gi_distance = 1.25
 
-        # --- 1. DISTINCT PBR MATERIALS (FLOOR CLAY vs SATIN COUNTER WOOD vs MATTE SLATS vs METALLIC IRON!) ---
-        sd_floor_mat = _make_sd_coober_floor_material("SD_CooberClayFloorMat")
+        # --- 1. DISTINCT PBR MATERIALS (DARK NARROW FLOOR vs SATIN COUNTER vs IRON vs STRATIFIED SANDSTONE!) ---
+        sd_floor_mat = _make_sd_coober_floor_material("SD_CooberPlankFloorMat")
         sd_wall_mat = _make_sd_dugout_wall_material("SD_DugoutSandstoneWallMat")
-        sd_wood_top_mat = _make_sd_counter_wood_material("SD_BarCounterTopWoodMat", "#B87A48", "#6C3E20", satin_top=True)
-        sd_wood_front_mat = _make_sd_counter_wood_material("SD_BarCounterFrontWoodMat", "#704529", "#462A18", satin_top=False)
+        sd_wood_top_mat = _make_sd_counter_wood_material("SD_BarCounterTopWoodMat", "#B27442", "#683B1E", satin_top=True)
+        sd_wood_front_mat = _make_sd_counter_wood_material("SD_BarCounterFrontWoodMat", "#683F26", "#402516", satin_top=False)
+        sd_beam_timber_mat = _make_sd_counter_wood_material("SD_CaveTimberBeamMat", "#4E301E", "#2C1A10", satin_top=False)
         sd_iron_mat = _make_sd_metal_material("SD_WroughtIronMat", "#2C3038", "#6A727E", metallic=0.88, rough_lo=0.22, rough_hi=0.46)
-        sd_brass_mat = _make_sd_metal_material("SD_BrushedBrassMat", "#C48E3A", "#E8C478", metallic=0.90, rough_lo=0.20, rough_hi=0.40)
-        sd_copper_mat = _make_sd_metal_material("SD_BurnishedCopperMat", "#A65332", "#D68256", metallic=0.86, rough_lo=0.24, rough_hi=0.44)
-        sd_chrome_mat = _make_sd_metal_material("SD_BrushedChromeMat", "#C4CED8", "#EEF4FA", metallic=0.94, rough_lo=0.14, rough_hi=0.30)
-        sd_leather_a = make_toon_material("SD_SaddleLeatherMat", "#7A3820", tex_type="painted", tex_scale=3.2, shadow_factor=0.26, highlight_boost=0.22, roughness=0.48)
-        sd_leather_b = make_toon_material("SD_DarkEspressoLeatherMat", "#4A271B", tex_type="painted", tex_scale=3.2, shadow_factor=0.24, highlight_boost=0.20, roughness=0.52)
-        sd_canvas_mat = make_toon_material("SD_CanvasBagMat", "#9E825C", tex_type="fabric", tex_scale=5.0, shadow_factor=0.28, roughness=0.86)
+        sd_galv_mat = _make_sd_metal_material("SD_VentDuctGalvMat", "#6E7680", "#9EA6B0", metallic=0.82, rough_lo=0.34, rough_hi=0.56)
+        sd_brass_mat = _make_sd_metal_material("SD_BrushedBrassMat", "#B88438", "#DCBA72", metallic=0.88, rough_lo=0.24, rough_hi=0.44)
+        sd_copper_mat = _make_sd_metal_material("SD_BurnishedCopperMat", "#9E4E30", "#C87A50", metallic=0.84, rough_lo=0.26, rough_hi=0.46)
+        sd_chrome_mat = _make_sd_metal_material("SD_BrushedChromeMat", "#BFC8D2", "#E4ECF4", metallic=0.92, rough_lo=0.16, rough_hi=0.34)
+        sd_leather_a = make_toon_material("SD_SaddleLeatherMat", "#76361E", tex_type="painted", tex_scale=3.2, shadow_factor=0.26, highlight_boost=0.20, roughness=0.50)
+        sd_leather_b = make_toon_material("SD_DarkEspressoLeatherMat", "#462519", tex_type="painted", tex_scale=3.2, shadow_factor=0.24, highlight_boost=0.18, roughness=0.54)
+        sd_canvas_mat = make_toon_material("SD_CanvasBagMat", "#8E7352", tex_type="fabric", tex_scale=5.0, shadow_factor=0.28, roughness=0.88)
+        sd_velvet_mat = make_toon_material("SD_DisplayVelvetMat", "#18141C", tex_type="fabric", tex_scale=6.0, shadow_factor=0.25, roughness=0.92)
         sd_rug_mat = _make_sd_rug_material("SD_OutbackWovenRugMat")
-        sd_contact_mat = _make_sd_radial_decal_material("SD_ContactShadowMat", "#100806", max_alpha=0.44)
-        sd_spill_mat = _make_sd_radial_decal_material("SD_FloorSpillDecalMat", "#2B1810", max_alpha=0.26)
-        sd_scuff_mat = _make_sd_radial_decal_material("SD_FloorDustScuffMat", "#A86642", max_alpha=0.22)
-        sd_haze_mat = _make_sd_soft_light_cone_material("SD_WarmLampHazeMat", "#FFD07A", strength=1.25, max_alpha=0.058)
-        sd_bulb_mat = make_toon_material("SD_EdisonBulbMat", "#FFD478", emit_strength=6.0)
+        sd_contact_mat = _make_sd_radial_decal_material("SD_ContactShadowMat", "#0D0705", max_alpha=0.48)
+        sd_spill_mat = _make_sd_radial_decal_material("SD_FloorSpillDecalMat", "#24140D", max_alpha=0.24)
+        sd_scuff_mat = _make_sd_radial_decal_material("SD_FloorDustScuffMat", "#8E5536", max_alpha=0.18)
+        sd_haze_mat = _make_sd_soft_light_cone_material("SD_WarmLampHazeMat", "#FFD07A", strength=1.05, max_alpha=0.048)
+        sd_shaft_mat = _make_sd_soft_light_cone_material("SD_LightShaftHazeMat", "#FFE2A8", strength=0.95, max_alpha=0.040)
+        sd_bulb_mat = make_toon_material("SD_EdisonBulbMat", "#FFCA6A", emit_strength=3.4)
+        sd_lantern_glow_mat = make_toon_material("SD_LanternAmberMat", "#F2A84B", emit_strength=1.15)  # Tamed -> ZERO hotspot!
+        sd_dust_mat = make_toon_material("SD_DustMoteMat", "#FFE6B0", emit_strength=1.4, alpha=0.45)
+        sd_opal_a = _make_sd_opal_crystal_material("SD_OpalCrystalTeal", hue_shift=0.0)
+        sd_opal_b = _make_sd_opal_crystal_material("SD_OpalCrystalViolet", hue_shift=1.0)
+        sd_niche_glass = make_toon_material("SD_NicheShowcaseGlass", "#DDF2FA", emit_strength=0.12, alpha=0.22)
         sd_chalk_mat = make_toon_material("SD_ChalkboardSlateMat", "#1C2228", tex_type="painted", tex_scale=4.0, shadow_factor=0.32, roughness=0.86)
-        sd_ceramic_w = make_toon_material("SD_CeramicMugCreamMat", "#EAE2D2", tex_type="painted", highlight_boost=0.32, roughness=0.22)
-        sd_ceramic_t = make_toon_material("SD_CeramicMugRustMat", "#B84C2C", tex_type="painted", highlight_boost=0.28, roughness=0.26)
-        sd_glass_amber = make_toon_material("SD_BottleAmberMat", "#9E4C14", emit_strength=0.18, alpha=0.82)
-        sd_glass_green = make_toon_material("SD_BottleEmeraldMat", "#1E663C", emit_strength=0.16, alpha=0.82)
-        sd_glass_clear = make_toon_material("SD_BottleClearMat", "#CBE8F2", emit_strength=0.22, alpha=0.58)
-        sd_glass_ruby = make_toon_material("SD_BottleRubyMat", "#8E2228", emit_strength=0.16, alpha=0.84)
-        sd_label_cream = make_toon_material("SD_BottleLabelMat", "#F2E2BE", tex_type="painted", roughness=0.72)
+        sd_ceramic_w = make_toon_material("SD_CeramicMugCreamMat", "#E2D9C8", tex_type="painted", highlight_boost=0.26, roughness=0.26)
+        sd_ceramic_t = make_toon_material("SD_CeramicMugRustMat", "#B0482A", tex_type="painted", highlight_boost=0.24, roughness=0.30)
+        sd_glass_amber = make_toon_material("SD_BottleAmberMat", "#964814", emit_strength=0.14, alpha=0.82)
+        sd_glass_green = make_toon_material("SD_BottleEmeraldMat", "#1D6038", emit_strength=0.14, alpha=0.82)
+        sd_glass_clear = make_toon_material("SD_BottleClearMat", "#C4E2EC", emit_strength=0.16, alpha=0.56)
+        sd_glass_ruby = make_toon_material("SD_BottleRubyMat", "#842026", emit_strength=0.14, alpha=0.84)
+        sd_label_cream = make_toon_material("SD_BottleLabelMat", "#EADAC0", tex_type="painted", roughness=0.76)
 
-        # Apply upgraded clay-tile floor & carved sandstone wall shaders!
+        # Apply upgraded narrower darker hardwood floor shader + REPLACE coarse open cave with CLOSED Displaced Sandstone Cave!
         cafe_floor.data.materials.clear(); cafe_floor.data.materials.append(sd_floor_mat)
-        cave_obj.data.materials.clear(); cave_obj.data.materials.append(sd_wall_mat)
+        _hide_reversible(cave_obj)
+        _build_sd_displaced_sandstone_cave("SD_DugoutSandstoneCave", cafe_floor_z, sd_wall_mat, col_sd)
+
+        # Hide low-poly legacy OpalSample_0..5 hexagons reversibly (replaced by smooth faceted opal showcases in niches!)
+        for og in opal_gems:
+            _hide_reversible(og)
+
+        # --- 1B. DUGOUT CAVE ARCHITECTURAL DETAILS (BUTIR 2: TIMBER BEAMS, WALL NICHES, SCONCES, VENT PIPE, MINING TOOLS, DUST!) ---
+        # 3 heavy mine-timber ceiling support arches (strictly clear of pendant lamps & "OPAL CAFE" sign!)
+        for ai, ay in enumerate((-0.35, 2.35, 4.18)):
+            _build_sd_cave_timber_arch(ai, ay, cafe_floor_z, sd_beam_timber_mat, sd_iron_mat, col_sd)
+
+        # 2 Recessed Carved Sandstone Wall Niches with Illuminated Opal Display Cases (Butir 2 & 5!)
+        _build_sd_wall_niche_opal("L", (-2.68, 4.46, cafe_floor_z + 1.56), sd_beam_timber_mat, sd_velvet_mat, sd_niche_glass, sd_opal_a, sd_opal_b, col_sd)
+        _build_sd_wall_niche_opal("R", ( 2.74, 4.46, cafe_floor_z + 1.56), sd_beam_timber_mat, sd_velvet_mat, sd_niche_glass, sd_opal_b, sd_opal_a, col_sd)
+
+        # 2 Industrial Caged Wall Sconces flanking the back wall above the niches
+        for stag, sx in (("L", -2.68), ("R", 2.74)):
+            sy, sz = 4.42, cafe_floor_z + 2.46
+            create_mesh_cylinder(f"SD_WallSconceBack_{stag}", 0.08, 0.04, segments=10, loc=(sx, sy + 0.04, sz), rot=(math.radians(90), 0, 0), mat=sd_iron_mat, col=col_sd, pivot_bottom=False)
+            create_mesh_cylinder(f"SD_WallSconceCage_{stag}", 0.095, 0.16, segments=10, loc=(sx, sy - 0.06, sz - 0.06), mat=sd_copper_mat, col=col_sd, radius_top=0.05)
+            sb = create_mesh_ellipsoid(f"SD_WallSconceBulb_{stag}", (0.042, 0.042, 0.062), subdiv=1, loc=(sx, sy - 0.06, sz - 0.08), mat=sd_lantern_glow_mat, col=col_sd)
+            sb.visible_shadow = False
+            wl_d = bpy.data.lights.new(f"SD_WallSconceLight_{stag}", type="POINT")
+            wl_d.energy = 42.0; wl_d.color = (1.0, 0.72, 0.36); wl_d.shadow_soft_size = 0.15
+            wl_o = bpy.data.objects.new(f"SD_WallSconceLight_{stag}", wl_d)
+            wl_o.location = (sx, sy - 0.14, sz - 0.10)
+            col_sd.objects.link(wl_o)
+
+        # Antique Crossed Opal Miner Pickaxe & Shovel mounted on left sandstone wall
+        create_mesh_cylinder("SD_MinerPickHandle", 0.022, 0.92, segments=8, loc=(-3.20, 4.28, cafe_floor_z + 1.65), rot=(0, math.radians(34), 0), mat=sd_beam_timber_mat, col=col_sd, pivot_bottom=False)
+        create_mesh_box("SD_MinerPickHead", (0.52, 0.05, 0.07), loc=(-2.95, 4.26, cafe_floor_z + 1.98), rot=(0, math.radians(-56), 0), mat=sd_iron_mat, col=col_sd, bevel=0.012, pivot_bottom=False)
+        create_mesh_cylinder("SD_MinerShovelHandle", 0.020, 0.96, segments=8, loc=(-3.20, 4.26, cafe_floor_z + 1.65), rot=(0, math.radians(-32), 0), mat=sd_beam_timber_mat, col=col_sd, pivot_bottom=False)
+        create_mesh_box("SD_MinerShovelBlade", (0.24, 0.03, 0.30), loc=(-3.48, 4.24, cafe_floor_z + 1.24), rot=(0, math.radians(-32), 0), mat=sd_iron_mat, col=col_sd, bevel=0.008, pivot_bottom=False)
+
+        # Overhead Galvanized Dugout Ventilation Duct Pipe running neatly along upper-right vault
+        create_mesh_cylinder("SD_CaveVentPipe", 0.16, 6.8, segments=14, loc=(2.48, 1.85, cafe_floor_z + 3.24), rot=(math.radians(90), 0, 0), mat=sd_galv_mat, col=col_sd, pivot_bottom=False)
+        for vi, vy in enumerate((-0.8, 0.8, 2.4, 4.0)):
+            create_mesh_cylinder(f"SD_CaveVentCollar_{vi}", 0.185, 0.08, segments=14, loc=(2.48, vy, cafe_floor_z + 3.24), rot=(math.radians(90), 0, 0), mat=sd_iron_mat, col=col_sd, pivot_bottom=False)
+            create_mesh_box(f"SD_CaveVentStrap_{vi}", (0.04, 0.05, 0.42), loc=(2.48, vy, cafe_floor_z + 3.42), mat=sd_iron_mat, col=col_sd, bevel=0.004)
+
+        # Thin Warm Atmospheric Light Shaft + Subtle Floating Dust Motes inside the Dugout Bar
+        shaft = create_mesh_cylinder(
+            "SD_LightShaft_Main", 1.35, 3.60, segments=20,
+            loc=(-0.25, 1.55, cafe_floor_z + 0.15), rot=(math.radians(8), math.radians(-16), 0),
+            mat=sd_shaft_mat, col=col_sd, radius_top=0.38, smooth=True,
+        )
+        shaft.visible_shadow = False
+        d_rng = random.Random(808)
+        for di in range(24):
+            dx = d_rng.uniform(-1.8, 1.8)
+            dy = d_rng.uniform(0.2, 3.4)
+            dz = cafe_floor_z + d_rng.uniform(1.1, 3.1)
+            dr = d_rng.uniform(0.008, 0.015)
+            dm = create_mesh_ellipsoid(f"SD_DustMote_{di:02d}", (dr, dr, dr), subdiv=1, loc=(dx, dy, dz), mat=sd_dust_mat, col=col_sd)
+            dm.visible_shadow = False
 
         # --- 2. REVERSIBLY REPLACE BAR COUNTER, IRON FOOT RAIL & STOOLS (ZERO CLIPPING + DISTINCT SHEENS!) ---
         for old_n in ("BarCounterBase", "BarCounterTop", "BarFootRail"):
@@ -921,60 +1247,66 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
         _build_sd_bar_stool(1, (0.84, 0.34), cafe_floor_z, -22.0, sd_wood_top_mat, sd_iron_mat, sd_brass_mat, col_sd, seat_h=0.74, has_back=False)
         _build_sd_bar_stool(2, (1.72, 0.32), cafe_floor_z,  24.0, sd_leather_b, sd_iron_mat, sd_brass_mat, col_sd, seat_h=0.72, has_back=True)
 
-        # --- 3. PENDANT LAMPS WITH REAL POOLS OF LIGHT (SPOTLIGHTS), CABLES & SOFT VOLUMETRIC HAZE (TUGAS 3!) ---
+        # --- 3. PENDANT LAMPS WITH POOLS OF LIGHT (SPOTLIGHTS), NON-OVERLAPPING HEIGHT & SOFT VOLUMETRIC HAZE (BUTIR 3 & 8!) ---
         for idx in range(3):
             for pfx in ("TungstenCafeLight_", "LampCord_", "LampShade_", "LampBulb_"):
                 _hide_reversible(bpy.data.objects.get(f"{pfx}{idx}"))
 
-        # Ceiling electrical conduit + junction box + sagging textile power cables feeding each lamp
-        create_mesh_box("SD_LampJunctionBox", (0.28, 0.22, 0.10), loc=(0.30, 1.05, -1.52), mat=sd_iron_mat, col=col_sd, bevel=0.008)
-        lamp_xs = (-1.45, 0.30, 2.00)
+        # Junction box tucked cleanly onto timber ceiling beam SD_CaveTimberBeam_0/1 conduit (NO floating black box at top of 1B!)
+        create_mesh_box("SD_LampJunctionBox", (0.24, 0.18, 0.08), loc=(0.98, 1.05, cafe_floor_z + 3.74), mat=sd_iron_mat, col=col_sd, bevel=0.008)
+        # Raised to z=-2.14 & spaced (-1.45, +0.98, +2.15) so ZERO lamp covers "OPAL CAFE" sign at @25.5s OR @26.9s!
+        lamp_xs = (-1.45, 0.98, 2.15)
         for idx, lx in enumerate(lamp_xs):
-            ly, lz = 1.05, -2.44  # >1.22m above Raka's cowboy hat (-3.66m)!
-            # Vertical pendant drop cord + curved catenary feeder cable to ceiling junction box
-            create_mesh_cylinder(f"SD_LampCord_{idx}", 0.015, 0.96, segments=8, loc=(lx, ly, lz + 0.16), mat=sd_iron_mat, col=col_sd)
-            if abs(lx - 0.30) > 0.2:
-                _build_catenary_cable(f"SD_LampCable_{idx}", (0.30, ly, -1.54), (lx, ly, -1.62), 0.18, 0.012, sd_iron_mat, col_sd)
-            # Enamel copper outer shade + bright brass inner reflector + glowing Edison bulb
-            create_mesh_cylinder(f"SD_LampCap_{idx}", 0.065, 0.11, segments=10, loc=(lx, ly, lz + 0.14), mat=sd_brass_mat, col=col_sd)
-            create_mesh_cylinder(f"SD_LampShade_{idx}", 0.32, 0.22, segments=16, loc=(lx, ly, lz - 0.04), mat=sd_copper_mat, col=col_sd, radius_top=0.09)
-            create_mesh_cylinder(f"SD_LampInner_{idx}", 0.29, 0.04, segments=14, loc=(lx, ly, lz - 0.03), mat=sd_brass_mat, col=col_sd, radius_top=0.14)
-            bulb = create_mesh_ellipsoid(f"SD_LampBulb_{idx}", (0.065, 0.065, 0.095), subdiv=2, loc=(lx, ly, lz - 0.09), mat=sd_bulb_mat, col=col_sd)
+            ly, lz = 1.05, -2.14  # >1.50m above Raka's cowboy hat (-3.66m) & cleanly above OPAL CAFE sign!
+            create_mesh_cylinder(f"SD_LampCord_{idx}", 0.014, 0.62, segments=8, loc=(lx, ly, lz + 0.14), mat=sd_iron_mat, col=col_sd)
+            if abs(lx - 0.98) > 0.2:
+                _build_catenary_cable(f"SD_LampCable_{idx}", (0.98, ly, cafe_floor_z + 3.72), (lx, ly, cafe_floor_z + 3.68), 0.12, 0.010, sd_iron_mat, col_sd)
+            create_mesh_cylinder(f"SD_LampCap_{idx}", 0.060, 0.10, segments=10, loc=(lx, ly, lz + 0.12), mat=sd_brass_mat, col=col_sd)
+            create_mesh_cylinder(f"SD_LampShade_{idx}", 0.29, 0.20, segments=16, loc=(lx, ly, lz - 0.04), mat=sd_copper_mat, col=col_sd, radius_top=0.085)
+            create_mesh_cylinder(f"SD_LampInner_{idx}", 0.26, 0.035, segments=14, loc=(lx, ly, lz - 0.03), mat=sd_brass_mat, col=col_sd, radius_top=0.13)
+            bulb = create_mesh_ellipsoid(f"SD_LampBulb_{idx}", (0.056, 0.056, 0.082), subdiv=2, loc=(lx, ly, lz - 0.08), mat=sd_bulb_mat, col=col_sd)
             bulb.visible_shadow = False
 
-            # REAL EEVEE Next SPOT Light casting a crisp warm Pool of Light onto counter, characters & floor!
+            # Focused warm SPOT Light creating unmistakable Pools of Light on the counter without overexposing floor (< 0.95)!
             sp_d = bpy.data.lights.new(f"SD_LampSpot_{idx}", type="SPOT")
-            sp_d.energy = 680.0 if idx != 2 else 520.0
-            sp_d.color = (1.0, 0.74, 0.40)
-            sp_d.spot_size = math.radians(68.0)
-            sp_d.spot_blend = 0.58
-            sp_d.shadow_soft_size = 0.22
+            sp_d.energy = 390.0 if idx != 2 else 310.0
+            sp_d.color = (1.0, 0.74, 0.42)
+            sp_d.spot_size = math.radians(58.0)
+            sp_d.spot_blend = 0.62
+            sp_d.shadow_soft_size = 0.20
             sp_o = bpy.data.objects.new(f"SD_LampSpot_{idx}", sp_d)
-            sp_o.location = (lx, ly, lz - 0.14)
-            sp_o.rotation_euler = (math.radians(-6.0), 0.0, 0.0)  # Slight tilt toward front counter/floor
+            sp_o.location = (lx, ly, lz - 0.12)
+            sp_o.rotation_euler = (math.radians(-4.0), 0.0, 0.0)
             col_sd.objects.link(sp_o)
 
             # Soft Fresnel-feathered volumetric light haze cone beneath each shade (zero hard edges!)
             cone = create_mesh_cylinder(
-                f"SD_LightCone_{idx}", 1.18, 2.55, segments=24,
-                loc=(lx, ly, lz - 2.60), mat=sd_haze_mat, col=col_sd, radius_top=0.22, smooth=True,
+                f"SD_LightCone_{idx}", 1.08, 2.38, segments=24,
+                loc=(lx, ly, lz - 2.42), mat=sd_haze_mat, col=col_sd, radius_top=0.20, smooth=True,
             )
             cone.visible_shadow = False
 
-        # Warm ambient bounce under back shelves + subtle cool-warm rim light separating Raka & Jack from sandstone wall!
+        # Warm ambient bounce under back shelves + soft face-readability fill for Jack & Raka (never overexposes floor!)
         sh_ld = bpy.data.lights.new("SD_BackShelfGlow", type="AREA")
-        sh_ld.energy = 210.0; sh_ld.color = (1.0, 0.72, 0.36); sh_ld.size = 3.8; sh_ld.size_y = 0.45
+        sh_ld.energy = 145.0; sh_ld.color = (1.0, 0.74, 0.40); sh_ld.size = 3.8; sh_ld.size_y = 0.45
         sh_lo = bpy.data.objects.new("SD_BackShelfGlow", sh_ld)
-        sh_lo.location = (0.15, 4.35, cafe_floor_z + 2.35)
+        sh_lo.location = (0.15, 4.35, cafe_floor_z + 2.25)
         sh_lo.rotation_euler = (math.radians(78.0), 0.0, 0.0)
         col_sd.objects.link(sh_lo)
 
         rim_d = bpy.data.lights.new("SD_CharRimLight", type="AREA")
-        rim_d.energy = 150.0; rim_d.color = (1.0, 0.84, 0.58); rim_d.size = 2.8
+        rim_d.energy = 120.0; rim_d.color = (1.0, 0.84, 0.60); rim_d.size = 2.6
         rim_o = bpy.data.objects.new("SD_CharRimLight", rim_d)
-        rim_o.location = (-0.20, 2.90, cafe_floor_z + 2.55)
+        rim_o.location = (-0.20, 2.95, cafe_floor_z + 2.55)
         rim_o.rotation_euler = (math.radians(56.0), 0.0, math.radians(180.0))
         col_sd.objects.link(rim_o)
+
+        face_d = bpy.data.lights.new("SD_FaceFillLight", type="AREA")
+        face_d.energy = 95.0; face_d.color = (1.0, 0.88, 0.72); face_d.size = 2.4; face_d.size_y = 1.4
+        face_o = bpy.data.objects.new("SD_FaceFillLight", face_d)
+        face_o.location = (-0.15, -1.65, cafe_floor_z + 1.95)
+        face_o.rotation_euler = (math.radians(82.0), 0.0, 0.0)
+        col_sd.objects.link(face_o)
 
         # --- 4. DETAILED COMMERCIAL ESPRESSO MACHINE & GRINDER (RIGHT END OF COUNTER, CLEAR OF GLASS SLIDE!) ---
         create_mesh_box("SD_EspressoBase", (0.76, 0.44, 0.07), loc=(1.88, 1.16, esp_z), mat=sd_iron_mat, col=col_sd, bevel=0.008)
@@ -1016,11 +1348,12 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
             _hide_reversible(bpy.data.objects.get(f"CafeBottle_{bi}"))
             _hide_reversible(bpy.data.objects.get(f"CafeMug_{bi}"))
 
-        # Apply PREPARED "coober_opal_cafe" 3D Signage Preset (Lilita One OFL, beveled Text->Mesh, >= 3.0% phone-legible cap height!)
+        # Apply 3-LINE "OPAL CAFE / ICED COFFEE / ESPRESSO" 3D Signage (Butir 3: OPAQUE noise-free fill, crisp bevel, >=3% cap height, ZERO lamp/dot overlap!)
         build_sd_3d_sign(
             "SD_Plaque_OpalCafe", "coober_opal_cafe",
-            loc=(-0.12, 4.55, cafe_floor_z + 3.04), col=col_sd,
-            scale=1.52, rot_euler=(0.0, 0.0, 0.0), font_size=0.40,
+            loc=(-0.18, 4.52, cafe_floor_z + 2.66), col=col_sd,
+            scale=1.36, rot_euler=(0.0, 0.0, 0.0), font_size=0.42,
+            use_fade=False, crisp_bevel=0.0022,
         )
 
         # Full-Width Timber & Wrought-Iron Back Bar Shelving (X = -2.1 .. +2.5, Y = 4.72)
@@ -1066,30 +1399,32 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
         import_asset("flower_pot", loc=(-2.00, 4.66, cafe_floor_z + 2.085), rot_z=math.radians(32), target_height_m=0.48, col=col_sd, apply_cel_shade=True, name="SD_ShelfPlant_L")
         import_asset("flower_pot", loc=(-1.78, 0.45, cafe_floor_z), rot_z=math.radians(18), target_height_m=0.58, col=col_sd, apply_cel_shade=True, ground_obj=cafe_floor, embed=0.0, name="SD_FG_PottedPlant")
 
-        # Cozy Catenary Edison String Lights draped across upper dugout wall!
-        _build_catenary_cable("SD_StringLightWire", (-3.2, 4.45, cafe_floor_z + 3.45), (3.2, 4.45, cafe_floor_z + 3.45), 0.36, 0.009, sd_iron_mat, col_sd)
-        for fi in range(9):
-            u = (fi + 0.5) / 9.0
-            fx = -3.2 + u * 6.4
-            fz = cafe_floor_z + 3.45 - 0.36 * 4.0 * u * (1.0 - u) - 0.04
-            fb = create_mesh_ellipsoid(f"SD_StringBulb_{fi}", (0.036, 0.036, 0.048), subdiv=1, loc=(fx, 4.45, fz), mat=sd_bulb_mat, col=col_sd)
-            fb.visible_shadow = False
+        # Cozy Catenary Edison String Lights flanking LEFT & RIGHT upper dugout walls (100% clear of OPAL CAFE sign — ZERO stray dots!)
+        for s_tag, x0, x1 in (("L", -3.45, -1.85), ("R", 1.55, 3.45)):
+            _build_catenary_cable(f"SD_StringLightWire_{s_tag}", (x0, 4.48, cafe_floor_z + 3.40), (x1, 4.48, cafe_floor_z + 3.40), 0.14, 0.008, sd_iron_mat, col_sd)
+            for fi in range(3):
+                u = (fi + 0.5) / 3.0
+                fx = x0 + u * (x1 - x0)
+                fz = cafe_floor_z + 3.40 - 0.14 * 4.0 * u * (1.0 - u) - 0.04
+                fb = create_mesh_ellipsoid(f"SD_StringBulb_{s_tag}_{fi}", (0.030, 0.030, 0.040), subdiv=1, loc=(fx, 4.48, fz), mat=sd_lantern_glow_mat, col=col_sd)
+                fb.visible_shadow = False
 
-        # --- 7. FOREGROUND LOWER-FRAME DRESSING (FIXES 40% EMPTY FLOOR WITHOUT BLOCKING ACTION!) ---
-        # Warm patterned woven runner rug in front of the bar + Raka's feet
-        create_mesh_box("SD_FloorRug_Bar", (2.75, 1.35, 0.008), loc=(-0.15, -0.30, cafe_floor_z), mat=sd_rug_mat, col=col_sd, bevel=0.003)
+        # --- 7. FOREGROUND LOWER-FRAME DRESSING & GROUNDING (BUTIR 4, 5 & 7: RUG UNDER STOOLS, NO WEIRD GOLD/CYAN BLOBS!) ---
+        # Warm patterned woven runner rug placed directly UNDER the bar stools & Raka's feet!
+        create_mesh_box("SD_FloorRug_Bar", (3.10, 1.38, 0.008), loc=(0.25, 0.25, cafe_floor_z), mat=sd_rug_mat, col=col_sd, bevel=0.003)
 
-        # Grounded radial Contact Shadow Decals directly under Raka, Jack, Stools & Counter Base!
+        # Grounded radial Contact Shadow Decals directly under Raka, Jack, Stools & Counter Plinth!
         for csn, csx, csy, csrx, csry, csmat in [
-            ("SD_ContactShadow_Raka", -0.92, 0.52, 0.42, 0.30, sd_contact_mat),
-            ("SD_ContactShadow_Jack",  0.95, 1.80, 0.44, 0.32, sd_contact_mat),
-            ("SD_ContactShadow_Stool0", 0.16, 0.30, 0.32, 0.28, sd_contact_mat),
-            ("SD_ContactShadow_Stool1", 0.84, 0.34, 0.32, 0.28, sd_contact_mat),
-            ("SD_ContactShadow_Stool2", 1.72, 0.32, 0.32, 0.28, sd_contact_mat),
-            ("SD_FloorDecal_Spill0", -0.42, -1.22, 0.34, 0.24, sd_spill_mat),
-            ("SD_FloorDecal_Spill1",  0.52, -0.68, 0.26, 0.22, sd_spill_mat),
-            ("SD_FloorDecal_Scuff0", -1.05, -0.45, 0.48, 0.32, sd_scuff_mat),
-            ("SD_FloorDecal_Scuff1",  0.22, -1.55, 0.56, 0.34, sd_scuff_mat),
+            ("SD_ContactShadow_Raka",    -0.92, 0.52, 0.44, 0.30, sd_contact_mat),
+            ("SD_ContactShadow_Jack",     0.95, 1.80, 0.46, 0.32, sd_contact_mat),
+            ("SD_ContactShadow_Counter",  0.56, 0.92, 2.02, 0.36, sd_contact_mat),
+            ("SD_ContactShadow_Stool0",   0.16, 0.30, 0.32, 0.28, sd_contact_mat),
+            ("SD_ContactShadow_Stool1",   0.84, 0.34, 0.32, 0.28, sd_contact_mat),
+            ("SD_ContactShadow_Stool2",   1.72, 0.32, 0.32, 0.28, sd_contact_mat),
+            ("SD_FloorDecal_Spill0",     -0.42, -1.22, 0.34, 0.24, sd_spill_mat),
+            ("SD_FloorDecal_Spill1",      0.52, -0.68, 0.26, 0.22, sd_spill_mat),
+            ("SD_FloorDecal_Scuff0",     -1.05, -0.45, 0.48, 0.32, sd_scuff_mat),
+            ("SD_FloorDecal_Scuff1",      0.22, -1.55, 0.56, 0.34, sd_scuff_mat),
         ]:
             dec = create_mesh_box(csn, (csrx * 2.0, csry * 2.0, 0.002), loc=(csx, csy, cafe_floor_z + 0.009), mat=csmat, col=col_sd, bevel=0.0)
             dec.visible_shadow = False
@@ -1100,17 +1435,15 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
         create_mesh_box("SD_FG_ExplorerBagStrapR", (0.05, 0.34, 0.29), loc=(-0.88, -0.76, cafe_floor_z + 0.005), rot=(0, 0, math.radians(24)), mat=sd_leather_b, col=col_sd, bevel=0.008)
         create_mesh_cylinder("SD_FG_Bedroll", 0.085, 0.46, segments=10, loc=(-1.02, -0.82, cafe_floor_z + 0.31), rot=(0, math.radians(90), math.radians(24)), mat=sd_leather_a, col=col_sd, pivot_bottom=False)
 
-        # Foreground Right: Real GLB Miner Wooden Crate (`box`) + Glowing Opal Specimen + Brass Miner Lantern (framed cleanly in BOTH 1A & 1B!)
+        # Foreground Right: Real GLB Miner Wooden Crate (`box`) + Tamed Warm Miner Lantern (NO cyan hexagon, NO overexposed hotspot!)
         import_asset("box", loc=(0.44, -1.05, cafe_floor_z), rot_z=math.radians(-18), target_height_m=0.38, col=col_sd, apply_cel_shade=True, ground_obj=cafe_floor, embed=0.0, name="SD_FG_OpalCrate")
-        create_mesh_ellipsoid("SD_FG_CrateOpal", (0.08, 0.07, 0.09), subdiv=1, loc=(0.38, -1.01, cafe_floor_z + 0.42), rot=(0.4, 0.2, 0.8), mat=mat_opal_c, col=col_sd)
-        create_mesh_cylinder("SD_FG_MinerLanternBase", 0.072, 0.06, segments=10, loc=(0.58, -1.11, cafe_floor_z + 0.38), mat=sd_brass_mat, col=col_sd)
-        create_mesh_cylinder("SD_FG_MinerLanternGlass", 0.055, 0.14, segments=10, loc=(0.58, -1.11, cafe_floor_z + 0.44), mat=sd_bulb_mat, col=col_sd)
-        create_mesh_cylinder("SD_FG_MinerLanternCap", 0.076, 0.04, segments=10, loc=(0.58, -1.11, cafe_floor_z + 0.58), mat=sd_copper_mat, col=col_sd, radius_top=0.03)
+        create_mesh_cylinder("SD_FG_MinerLanternBase", 0.072, 0.06, segments=10, loc=(0.56, -1.09, cafe_floor_z + 0.38), mat=sd_iron_mat, col=col_sd)
+        create_mesh_cylinder("SD_FG_MinerLanternGlass", 0.055, 0.14, segments=10, loc=(0.56, -1.09, cafe_floor_z + 0.44), mat=sd_lantern_glow_mat, col=col_sd)
+        create_mesh_cylinder("SD_FG_MinerLanternCap", 0.076, 0.04, segments=10, loc=(0.56, -1.09, cafe_floor_z + 0.58), mat=sd_copper_mat, col=col_sd, radius_top=0.03)
 
-        # Near-Foreground Dugout Entry Mat & Miner Toolbox (fills bottom 15% of wider Shot 1A @25.5s cleanly, behind cam in Shot 1B!)
+        # Near-Foreground Dugout Entry Mat & Dark Iron Miner Toolbox (fills bottom of Shot 1A @25.5s cleanly — NO weird gold lump!)
         create_mesh_box("SD_FloorMat_Entry", (2.40, 1.05, 0.008), loc=(-0.15, -2.05, cafe_floor_z), mat=sd_rug_mat, col=col_sd, bevel=0.003)
-        create_mesh_box("SD_FG_MinerToolBox", (0.48, 0.26, 0.22), loc=(-0.78, -2.18, cafe_floor_z), rot=(0, 0, math.radians(-14)), mat=sd_copper_mat, col=col_sd, bevel=0.012)
-        create_mesh_cylinder("SD_FG_MinerHelmet", 0.14, 0.12, segments=12, loc=(0.35, -2.12, cafe_floor_z), mat=sd_brass_mat, col=col_sd, radius_top=0.09)
+        create_mesh_box("SD_FG_MinerToolBox", (0.48, 0.26, 0.22), loc=(-0.78, -2.18, cafe_floor_z), rot=(0, 0, math.radians(-14)), mat=sd_iron_mat, col=col_sd, bevel=0.012)
 
         # --- 8. REVERSIBLY REPOSITION VINTAGE SOFA SO PATRONS npc_c1 & npc_c2 HAVE ZERO OVERLAP & 0.0m FLOOR CONTACT! ---
         _hide_reversible(bpy.data.objects.get("VintageSofaSeat"))

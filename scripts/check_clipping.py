@@ -538,12 +538,12 @@ def run_coober_audit(scene, start_f=720, end_f=862, step=2, label="AFTER"):
     )
     # Note: keep VaultedDugoutCave for camera near-clip & signage check, exclude floor from character body A-test
     floor_objs = [o for o in all_meshes if (o.name == "CafeFloor" or o.name.startswith(("SD_CafeFloorPlank_", "SD_CafeFloorBase"))) and not _is_hidden(o)]
-    floor_names = {o.name for o in all_meshes if o.name.startswith(("CafeFloor", "SD_CafeFloor", "SD_FloorDecal_", "SD_FloorRug", "SD_FloorMat"))}
+    floor_names = {o.name for o in all_meshes if o.name.startswith(("CafeFloor", "SD_CafeFloor", "SD_FloorDecal_", "SD_FloorRug", "SD_FloorMat", "SD_ContactShadow_"))}
 
     static_meshes = [
         o for o in all_meshes
         if o not in moving_set
-        and not o.name.startswith(("PainterlyCloud_", "CloudPuff_", "Font_", "SD_LightCone_", "SD_VolCone_", "SD_FloorDecal_", "OutbackSurface", "Cutaway", "Spinifex", "Mullock", "AirVent", "Rig", "WarnPost", "Thermo", "Outback", "MinePower", "ShaftCone"))
+        and not o.name.startswith(("PainterlyCloud_", "CloudPuff_", "Font_", "SD_LightCone_", "SD_LightShaft_", "SD_DustMote_", "SD_VolCone_", "SD_FloorDecal_", "SD_ContactShadow_", "OutbackSurface", "Cutaway", "Spinifex", "Mullock", "AirVent", "Rig", "WarnPost", "Thermo", "Outback", "MinePower", "ShaftCone"))
         and not _root_name(o).startswith(("PainterlyCloud_", "Plaque_", "SD_Plaque_", "Thermometer", "OutbackMiner", "MinePower", "ShaftCone"))
     ]
 
@@ -594,7 +594,7 @@ def run_coober_audit(scene, start_f=720, end_f=862, step=2, label="AFTER"):
             mn, mx = cbox
             hat_box = (Vector((mn.x, mn.y, mn.z + (mx.z - mn.z) * 0.65)), mx)
             for so, sbvh in cur_static_bvh.items():
-                if so.name in floor_names or so.name == "VaultedDugoutCave":
+                if so.name in floor_names or so.name in ("VaultedDugoutCave", "SD_DugoutSandstoneCave"):
                     continue
                 sbb = cur_static_bb[so]
                 # Track Raka cowboy hat clearance vs shelves & lamps explicitly
@@ -692,7 +692,7 @@ def run_coober_audit(scene, start_f=720, end_f=862, step=2, label="AFTER"):
                     if cbb is not None:
                         glass_slide_gaps.append(round(float(gbb[0].z - cbb[1].z), 5))
                 for so, sbvh in cur_static_bvh.items():
-                    if so.name in floor_names or so.name == "VaultedDugoutCave":
+                    if so.name in floor_names or so.name in ("VaultedDugoutCave", "SD_DugoutSandstoneCave"):
                         continue
                     if _aabb_overlap(gbb, cur_static_bb[so]) and gbvh.overlap(sbvh):
                         e_issues.setdefault(f"{gm.name} <-> {so.name}", []).append(f)
@@ -753,6 +753,62 @@ def run_coober_audit(scene, start_f=720, end_f=862, step=2, label="AFTER"):
             "max": max(glass_slide_gaps),
             "status": "PASS" if (min(glass_slide_gaps) >= 0.0 and max(glass_slide_gaps) <= 0.008) else "FAIL",
         }
+
+    # Timber ceiling beams vs pendant lamps & OPAL CAFE sign + 2D screen occlusion check (Butir 2 & 3!)
+    scene.frame_set(766)
+    dg766 = bpy.context.evaluated_depsgraph_get()
+    beam_objs = [o for o in all_meshes if o.name.startswith("SD_CaveTimber") and not _is_hidden(o)]
+    lamp_objs = [o for o in all_meshes if o.name.startswith(("SD_LampShade_", "SD_LampBulb_", "SD_LampCap_", "SD_LampCord_")) and not _is_hidden(o)]
+    sign_objs = [o for o in plaque_meshes if not _is_hidden(o)]
+    beam_checks = {"beam_vs_lamp_overlaps": [], "beam_vs_sign_overlaps": [], "min_beam_to_lamp_m": 99.0, "min_beam_to_sign_m": 99.0}
+    for bo in beam_objs:
+        bbvh = _eval_world_bvh(bo, dg766)
+        bbb = _world_bbox(bo, dg766)
+        if bbvh is None or bbb is None:
+            continue
+        for lo in lamp_objs:
+            lbvh = _eval_world_bvh(lo, dg766)
+            lbb = _world_bbox(lo, dg766)
+            if lbvh and lbb:
+                if _aabb_overlap(bbb, lbb) and bbvh.overlap(lbvh):
+                    beam_checks["beam_vs_lamp_overlaps"].append(f"{bo.name} <-> {lo.name}")
+                d = _aabb_min_dist(bbb, lbb)
+                if d < beam_checks["min_beam_to_lamp_m"]:
+                    beam_checks["min_beam_to_lamp_m"] = round(d, 4)
+        for so in sign_objs:
+            sbvh = _eval_world_bvh(so, dg766)
+            sbb = _world_bbox(so, dg766)
+            if sbvh and sbb:
+                if _aabb_overlap(bbb, sbb) and bbvh.overlap(sbvh):
+                    beam_checks["beam_vs_sign_overlaps"].append(f"{bo.name} <-> {so.name}")
+                d = _aabb_min_dist(bbb, sbb)
+                if d < beam_checks["min_beam_to_sign_m"]:
+                    beam_checks["min_beam_to_sign_m"] = round(d, 4)
+    report["E_moving_props"]["_timber_beam_clearance"] = beam_checks
+
+    # 2D Screen Occlusion Check: Ensure ZERO pendant lamp shades/bulbs or string bulbs overlap OPAL CAFE sign at @25.5s & @26.9s!
+    sign_occ = {}
+    s_opal = bpy.data.objects.get("SD_Plaque_OpalCafe")
+    if cam and s_opal and not _is_hidden(s_opal):
+        occluders = [o for o in all_meshes if o.name.startswith(("SD_LampShade_", "SD_LampBulb_", "SD_StringBulb_")) and not _is_hidden(o)]
+        for fr in (766, 808):
+            scene.frame_set(fr)
+            dg_o = bpy.context.evaluated_depsgraph_get()
+            s_ch = [o for o in s_opal.children_recursive if o.type == "MESH" and not _is_hidden(o)]
+            sp = [world_to_camera_view(scene, cam, o.evaluated_get(dg_o).matrix_world @ Vector(c)) for o in s_ch for c in o.evaluated_get(dg_o).bound_box]
+            su0, su1 = min(p.x for p in sp), max(p.x for p in sp)
+            sv0, sv1 = min(p.y for p in sp), max(p.y for p in sp)
+            sz_min = min(p.z for p in sp)
+            hits = []
+            for oc in occluders:
+                op = [world_to_camera_view(scene, cam, oc.evaluated_get(dg_o).matrix_world @ Vector(c)) for c in oc.evaluated_get(dg_o).bound_box]
+                ou0, ou1 = min(p.x for p in op), max(p.x for p in op)
+                ov0, ov1 = min(p.y for p in op), max(p.y for p in op)
+                oz_min = min(p.z for p in op)
+                if oz_min < sz_min + 0.15 and ou1 >= su0 and ou0 <= su1 and ov1 >= sv0 and ov0 <= sv1:
+                    hits.append({"obj": oc.name, "ndc_u": [round(ou0, 3), round(ou1, 3)], "ndc_v": [round(ov0, 3), round(ov1, 3)]})
+            sign_occ[f"f{fr}"] = {"sign_u": [round(su0, 3), round(su1, 3)], "sign_v": [round(sv0, 3), round(sv1, 3)], "occluders": hits, "clear_ok": len(hits) == 0}
+    report["E_moving_props"]["_sign_2d_occlusion"] = sign_occ
 
     # Signage Audit for Opal Cafe sign (SD_Plaque_OpalCafe or legacy Plaque_OpalCafeMenu) at f=766 & f=808
     signage_audit = {}

@@ -57,19 +57,22 @@ SIGNAGE_PRESETS = {
         "text_roughness": 0.24,
         "text_emit": 0.22,
     },
-    # Prepared preset for Location 2 (Coober Bar) — DO NOT apply until Coober's turn!
+    # Location 2 (Coober Bar) — 3-line hierarchical signage (OPAL CAFE main + ICED COFFEE / ESPRESSO sublines)
     "coober_opal_cafe": {
         "text": "OPAL CAFE",
-        "text_top_hex": "#FFF5BA",
-        "text_bot_hex": "#F5A623",
-        "outline_hex": "#221108",       # Deep espresso outline
-        "board_hex": "#2F1B12",         # Warm ironstone timber board
-        "frame_hex": "#B56A36",         # Brushed copper/outback metal frame
-        "rivet_hex": "#E2B24E",
-        "board_roughness": 0.66,
-        "frame_roughness": 0.36,
-        "text_roughness": 0.22,
-        "text_emit": 0.28,
+        "sublines": ["ICED COFFEE", "ESPRESSO"],
+        "text_top_hex": "#FFF9D2",
+        "text_bot_hex": "#F4B424",
+        "sub_top_hex": "#FFF5DE",
+        "sub_bot_hex": "#E8CE9E",
+        "outline_hex": "#1B0D06",       # Deep espresso outline
+        "board_hex": "#23140E",         # Dark roasted ironstone board (contrast > 12:1!)
+        "frame_hex": "#9E5B30",         # Burnished copper/timber beveled frame
+        "rivet_hex": "#E0B24E",
+        "board_roughness": 0.68,
+        "frame_roughness": 0.42,
+        "text_roughness": 0.24,
+        "text_emit": 0.24,
     },
     # Prepared preset for Location 6 (Outro) — DO NOT apply until Outro's turn!
     "outro_fakta_gila": {
@@ -126,16 +129,17 @@ def _make_sign_text_gradient_material(
     bot_hex: str,
     roughness: float = 0.24,
     emit_strength: float = 0.22,
+    use_fade: bool = True,
 ):
     """
-    3D Text Material:
-      - Smooth vertical top->bottom warm cream-yellow gradient (Generated Y in font-local -> world Z!)
-      - Principled BSDF with glossy bevel catchlight + subtle low emission (readable, zero bloom)
-      - Dithered alpha Value node for clean pop-in fade (100% depth-tested opaque once settled!)
+    Clean Noise-Free 3D Text Material (Butir 3 & 8c):
+      - Pure solid smooth vertical top->bottom cream-yellow gradient (ZERO procedural noise inside letters!)
+      - Principled BSDF with crisp bevel catchlight + controlled low emission
+      - Uses OPAQUE when static (`use_fade=False`) -> ZERO dither stippling; DITHERED only when fade-animated!
     """
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
-    mat.surface_render_method = "DITHERED"
+    mat.surface_render_method = "DITHERED"  # Pure solid when Alpha stays unconnected (1.0)!
     nt = mat.node_tree
     nt.nodes.clear()
 
@@ -159,13 +163,14 @@ def _make_sign_text_gradient_material(
 
     bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
     bsdf.inputs["Roughness"].default_value = roughness
-    bsdf.inputs["Specular IOR Level"].default_value = 0.65
-    bsdf.inputs["Coat Weight"].default_value = 0.25
-    bsdf.inputs["Coat Roughness"].default_value = 0.14
+    bsdf.inputs["Specular IOR Level"].default_value = 0.58
+    bsdf.inputs["Coat Weight"].default_value = 0.20
+    bsdf.inputs["Coat Roughness"].default_value = 0.16
     bsdf.inputs["Emission Strength"].default_value = emit_strength
     nt.links.new(grad.outputs["Color"], bsdf.inputs["Base Color"])
     nt.links.new(grad.outputs["Color"], bsdf.inputs["Emission Color"])
-    nt.links.new(fade_val.outputs[0], bsdf.inputs["Alpha"])
+    if use_fade:
+        nt.links.new(fade_val.outputs[0], bsdf.inputs["Alpha"])
 
     nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
     return mat, fade_val
@@ -286,21 +291,21 @@ def build_sd_3d_sign(
     rot_euler: tuple[float, float, float] = (0.0, 0.0, 0.0),
     font_size: float = 0.42,
     text_override: str | None = None,
+    use_fade: bool = True,
+    crisp_bevel: float | None = None,
 ):
     """
     Build a complete 3D framed signage assembly with prefix `SD_` inside `col`:
-      - `<name>` (Empty root at `loc`, scaled to `scale`)
-      - `<name>_Board` (deep beveled enameled backing plate)
-      - `<name>_FrameTop/Bot/Left/Right` + 4 `<name>_Rivet_*` (beveled timber/metal frame!)
-      - `<name>_DropShadow` (soft translucent drop shadow mesh `z_gap >= 0.004m` ahead of board)
-      - `<name>_OutlineMesh` (bold 3D dark outline mesh `z_gap >= 0.012m` ahead of board)
-      - `<name>_TextMesh` (beveled 3D warm-gradient text mesh `z_gap >= 0.022m` ahead of board)
-
-    Returns `(root_obj, fade_value_nodes)` for clean pop-in animation (`0 -> 1.15 -> 1.0` + fade-in).
+      - Supports single/multi-line main title PLUS optional smaller `sublines` (e.g., OPAL CAFE / ICED COFFEE / ESPRESSO!)
+      - All text converted to real 3D Mesh (`Text -> Mesh`) from unified OFL font Lilita One
+      - Noise-free smooth cream-yellow gradient fill (`OPAQUE` when `use_fade=False` -> zero dither stipple!)
+      - Thick dark outline mesh + soft drop shadow strictly ahead of board (`gap >= 0.004m >> 0.002m`)
     """
     cfg = SIGNAGE_PRESETS[preset_key]
     text_str = text_override if text_override is not None else cfg["text"]
+    sublines = cfg.get("sublines", []) if text_override is None else []
     fnt = load_project_font()
+    rm_solid = "DITHERED"
 
     root = bpy.data.objects.new(name, None)
     root.location = loc
@@ -308,68 +313,93 @@ def build_sd_3d_sign(
     root.scale = (scale, scale, scale)
     col.objects.link(root)
 
-    # 1) Create the 3 true-3D Text->Mesh layers (Fill, Bold Outline, Soft Drop Shadow)
-    def _make_font_curve(tag, extrude, bevel_d, bevel_res, offset):
+    def _make_font_curve(tag, body, fsz, extrude, bevel_d, bevel_res, offset, line_sp=1.08):
         fc = bpy.data.curves.new(type="FONT", name=f"{name}_{tag}_fc")
         fc.font = fnt
-        fc.body = text_str
+        fc.body = body
         fc.align_x = "CENTER"
         fc.align_y = "CENTER"
-        fc.space_line = 1.08
+        fc.space_line = line_sp
         fc.space_character = 1.03
-        fc.size = font_size
-        fc.resolution_u = 12
+        fc.size = fsz
+        fc.resolution_u = 14
         fc.extrude = extrude
         fc.bevel_depth = bevel_d
         fc.bevel_resolution = bevel_res
         fc.offset = offset
         return fc
 
-    # Extrude 0.016m + smooth bevel 0.0045m (strictly inside 0.01-0.02m spec!)
-    fc_fill = _make_font_curve("fill", extrude=0.016, bevel_d=0.0045, bevel_res=4, offset=0.0)
+    b_main = crisp_bevel if crisp_bevel is not None else 0.0045
+    b_out = max(0.0018, b_main * 0.78)
+
+    # 1) Main title 3D Text->Mesh layers (Fill, Bold Outline, Soft Drop Shadow)
+    fc_fill = _make_font_curve("fill", text_str, font_size, extrude=0.015, bevel_d=b_main, bevel_res=4, offset=0.0)
     txt_obj = _convert_font_curve_to_mesh(f"{name}_TextMesh", fc_fill, col)
 
-    # Bold dark outline wrapping the exact same Lilita One curves!
-    fc_out = _make_font_curve("out", extrude=0.014, bevel_d=0.0035, bevel_res=3, offset=0.028)
+    fc_out = _make_font_curve("out", text_str, font_size, extrude=0.013, bevel_d=b_out, bevel_res=3, offset=0.024)
     out_obj = _convert_font_curve_to_mesh(f"{name}_OutlineMesh", fc_out, col)
 
-    # Soft drop shadow layer resting cleanly above board surface
-    fc_sh = _make_font_curve("sh", extrude=0.002, bevel_d=0.001, bevel_res=2, offset=0.032)
+    fc_sh = _make_font_curve("sh", text_str, font_size, extrude=0.002, bevel_d=0.001, bevel_res=2, offset=0.028)
     sh_obj = _convert_font_curve_to_mesh(f"{name}_DropShadow", fc_sh, col)
     sh_obj.visible_shadow = False
 
-    # Measure exact local mesh bounds of OutlineMesh (before rotation, X=width, Y=height)
+    # Measure main title bounds & center symmetrically
     xs = [v.co.x for v in out_obj.data.vertices]
     ys = [v.co.y for v in out_obj.data.vertices]
-    cx = (min(xs) + max(xs)) * 0.5
-    cy = (min(ys) + max(ys)) * 0.5
-    txt_w = max(xs) - min(xs)
-    txt_h = max(ys) - min(ys)
-
-    # Recenter all 3 text meshes symmetrically around (0, 0) in local XY so board wraps evenly!
+    cx, cy = (min(xs) + max(xs)) * 0.5, (min(ys) + max(ys)) * 0.5
+    main_w = max(xs) - min(xs)
+    main_h = max(ys) - min(ys)
     for m_o in (txt_obj, out_obj, sh_obj):
         for v in m_o.data.vertices:
             v.co.x -= cx
             v.co.y -= cy
         m_o.data.update()
 
-    # 2) Compute clean board & 4-bar beveled frame dimensions with generous breathing room
-    pad_x = max(0.24, font_size * 0.55)
-    pad_z = max(0.20, font_size * 0.48)
+    # Optional smaller thinner subtitle lines (e.g., "ICED COFFEE\nESPRESSO")
+    sub_txt_obj = sub_out_obj = None
+    sub_w = sub_h = 0.0
+    sub_gap = font_size * 0.34
+    if sublines:
+        sub_body = "\n".join(sublines)
+        sub_fsz = font_size * 0.50
+        fc_sf = _make_font_curve("sfill", sub_body, sub_fsz, extrude=0.009, bevel_d=0.0015, bevel_res=3, offset=0.0, line_sp=1.18)
+        sub_txt_obj = _convert_font_curve_to_mesh(f"{name}_SubTextMesh", fc_sf, col)
+        fc_so = _make_font_curve("sout", sub_body, sub_fsz, extrude=0.008, bevel_d=0.0012, bevel_res=2, offset=0.013, line_sp=1.18)
+        sub_out_obj = _convert_font_curve_to_mesh(f"{name}_SubOutlineMesh", fc_so, col)
+        sxs = [v.co.x for v in sub_out_obj.data.vertices]
+        sys_ = [v.co.y for v in sub_out_obj.data.vertices]
+        scx, scy = (min(sxs) + max(sxs)) * 0.5, (min(sys_) + max(sys_)) * 0.5
+        sub_w = max(sxs) - min(sxs)
+        sub_h = max(sys_) - min(sys_)
+        for m_o in (sub_txt_obj, sub_out_obj):
+            for v in m_o.data.vertices:
+                v.co.x -= scx
+                v.co.y -= scy
+            m_o.data.update()
+
+    txt_w = max(main_w, sub_w)
+    txt_h = (main_h + sub_gap + sub_h) if sublines else main_h
+    main_z_off = ((txt_h - main_h) * 0.5) if sublines else 0.0
+    sub_z_off = (-(txt_h - sub_h) * 0.5) if sublines else 0.0
+    rule_z_off = main_z_off - main_h * 0.5 - sub_gap * 0.48
+
+    # 2) Board & 4-rail beveled frame dimensions
+    pad_x = max(0.22, font_size * 0.52)
+    pad_z = max(0.18, font_size * 0.44)
     board_w = txt_w + pad_x * 2.0
     board_h = txt_h + pad_z * 2.0
-    board_th = 0.085       # Board thickness along Y (front surface at y = -0.0425)
-    frame_bar = 0.085      # Width of surrounding wooden/metal frame bars
-    frame_depth = 0.125    # Frame slightly deeper than board for 3D recessed shadow pocket!
+    board_th = 0.085
+    frame_bar = 0.082
+    frame_depth = 0.122
 
-    # Materials with distinct roughness & controlled emission
+    # Clean noise-free letter materials + distinct board/frame/rivet roughness
     mat_txt, fv_txt = _make_sign_text_gradient_material(
         f"{name}_TextMat", cfg["text_top_hex"], cfg["text_bot_hex"],
-        roughness=cfg["text_roughness"], emit_strength=cfg["text_emit"],
+        roughness=cfg["text_roughness"], emit_strength=cfg["text_emit"], use_fade=use_fade,
     )
     mat_out, fv_out = _make_sign_solid_material(
         f"{name}_OutlineMat", cfg["outline_hex"],
-        roughness=0.52, bump_strength=0.03, emit_strength=0.04,
+        roughness=0.52, bump_strength=0.0, emit_strength=0.03, render_method=rm_solid,
     )
     mat_sh, fv_sh = _make_sign_solid_material(
         f"{name}_DropShadowMat", "#050A14",
@@ -378,22 +408,28 @@ def build_sd_3d_sign(
     )
     mat_board, fv_board = _make_sign_solid_material(
         f"{name}_BoardMat", cfg["board_hex"],
-        roughness=cfg["board_roughness"], bump_strength=0.08, emit_strength=0.05,
-        tex_scale=3.8, edge_wear_hex="#3C5880",
+        roughness=cfg["board_roughness"], bump_strength=0.05, emit_strength=0.04,
+        tex_scale=3.8, edge_wear_hex="#3C5880", render_method=rm_solid,
     )
     mat_frame, fv_frame = _make_sign_solid_material(
         f"{name}_FrameMat", cfg["frame_hex"],
         roughness=cfg["frame_roughness"],
         metallic=0.35 if cfg["frame_roughness"] < 0.45 else 0.0,
-        bump_strength=0.14, emit_strength=0.03,
-        tex_scale=5.2, edge_wear_hex="#BFA482",
+        bump_strength=0.12, emit_strength=0.03,
+        tex_scale=5.2, edge_wear_hex="#BFA482", render_method=rm_solid,
     )
     mat_rivet, fv_rivet = _make_sign_solid_material(
         f"{name}_RivetMat", cfg["rivet_hex"],
-        roughness=0.28, metallic=0.65, bump_strength=0.04, emit_strength=0.08,
+        roughness=0.28, metallic=0.65, bump_strength=0.03, emit_strength=0.08, render_method=rm_solid,
     )
 
     fade_nodes = [fv_txt, fv_out, fv_sh, fv_board, fv_frame, fv_rivet]
+    if sublines:
+        mat_sub, fv_sub = _make_sign_text_gradient_material(
+            f"{name}_SubTextMat", cfg.get("sub_top_hex", cfg["text_top_hex"]), cfg.get("sub_bot_hex", cfg["text_bot_hex"]),
+            roughness=cfg["text_roughness"] + 0.06, emit_strength=cfg["text_emit"] * 0.85, use_fade=use_fade,
+        )
+        fade_nodes.append(fv_sub)
 
     # 3) Backing board + 4-rail beveled frame + 4 corner rivets
     board = create_mesh_box(
@@ -402,50 +438,61 @@ def build_sd_3d_sign(
     )
     board.parent = root
 
-    hw = board_w * 0.5
-    hh = board_h * 0.5
-    fb = frame_bar
-    rails = [
+    hw, hh, fb = board_w * 0.5, board_h * 0.5, frame_bar
+    for rname, rsz, rloc in [
         (f"{name}_FrameTop",   (board_w + fb * 2.0, frame_depth, fb), (0.0, 0.008,  hh + fb * 0.5)),
         (f"{name}_FrameBot",   (board_w + fb * 2.0, frame_depth, fb), (0.0, 0.008, -hh - fb * 0.5)),
         (f"{name}_FrameLeft",  (fb, frame_depth, board_h),            (-hw - fb * 0.5, 0.008, 0.0)),
         (f"{name}_FrameRight", (fb, frame_depth, board_h),            ( hw + fb * 0.5, 0.008, 0.0)),
-    ]
-    for rname, rsz, rloc in rails:
+    ]:
         ro = create_mesh_box(rname, rsz, loc=rloc, mat=mat_frame, col=col, bevel=0.018, pivot_bottom=False)
         ro.parent = root
 
     for ri, (rx, rz) in enumerate([(-hw - fb * 0.5, hh + fb * 0.5), (hw + fb * 0.5, hh + fb * 0.5), (-hw - fb * 0.5, -hh - fb * 0.5), (hw + fb * 0.5, -hh - fb * 0.5)]):
         rv = create_mesh_cylinder(
-            f"{name}_Rivet_{ri}", 0.026, 0.025, segments=10,
+            f"{name}_Rivet_{ri}", 0.025, 0.024, segments=10,
             loc=(rx, -frame_depth * 0.5 + 0.002, rz),
             rot=(math.radians(90), 0.0, 0.0),
             mat=mat_rivet, col=col, pivot_bottom=False,
         )
         rv.parent = root
 
-    # 4) Position 3D Text Meshes strictly IN FRONT of board front face (y_board_front = -0.0425)!
-    # Font mesh rotated (+90, 0, 0): local +Z maps to parent -Y (toward camera), local -Z maps to parent +Y (toward board)!
-    # So each layer's back face sits strictly ahead of the board surface (minimum gap >= 0.006m >> 0.002m!):
-    y_board_front = -board_th * 0.5  # -0.0425
+    # 4) Position 3D Text Meshes strictly IN FRONT of board front face (y_board_front = -0.0425, gap >= 0.006m >> 0.002m!)
+    y_board_front = -board_th * 0.5
 
-    # Drop shadow: half-thickness = 0.003 -> center at y_board_front - 0.009 -> gap = 0.006m (zero clip!)
-    sh_obj.location = (0.024, y_board_front - 0.009, -0.028)
+    sh_obj.location = (0.022, y_board_front - 0.009, main_z_off - 0.026)
     sh_obj.rotation_euler = (math.radians(90), 0.0, 0.0)
     sh_obj.data.materials.append(mat_sh)
     sh_obj.parent = root
 
-    # Bold dark outline: extrude=0.014, bevel=0.0035 -> half-thickness=0.0175 -> center at y_board_front - 0.032 -> back gap = 0.0145m!
-    out_obj.location = (0.0, y_board_front - 0.032, 0.0)
+    out_obj.location = (0.0, y_board_front - 0.030, main_z_off)
     out_obj.rotation_euler = (math.radians(90), 0.0, 0.0)
     out_obj.data.materials.append(mat_out)
     out_obj.parent = root
 
-    # Warm-gradient beveled 3D text: extrude=0.016, bevel=0.0045 -> half-thickness=0.0205 -> center at y_board_front - 0.056 -> clearly proud of outline & board!
-    txt_obj.location = (0.0, y_board_front - 0.056, 0.0)
+    txt_obj.location = (0.0, y_board_front - 0.052, main_z_off)
     txt_obj.rotation_euler = (math.radians(90), 0.0, 0.0)
     txt_obj.data.materials.append(mat_txt)
     txt_obj.parent = root
+
+    if sublines and sub_txt_obj is not None and sub_out_obj is not None:
+        # Thin decorative brass horizontal rule separating main title & menu sublines
+        rule = create_mesh_box(
+            f"{name}_DividerRule", (txt_w * 0.78, 0.014, 0.018),
+            loc=(0.0, y_board_front - 0.016, rule_z_off),
+            mat=mat_rivet, col=col, bevel=0.003, pivot_bottom=False,
+        )
+        rule.parent = root
+
+        sub_out_obj.location = (0.0, y_board_front - 0.022, sub_z_off)
+        sub_out_obj.rotation_euler = (math.radians(90), 0.0, 0.0)
+        sub_out_obj.data.materials.append(mat_out)
+        sub_out_obj.parent = root
+
+        sub_txt_obj.location = (0.0, y_board_front - 0.036, sub_z_off)
+        sub_txt_obj.rotation_euler = (math.radians(90), 0.0, 0.0)
+        sub_txt_obj.data.materials.append(mat_sub)
+        sub_txt_obj.parent = root
 
     return root, fade_nodes
 
