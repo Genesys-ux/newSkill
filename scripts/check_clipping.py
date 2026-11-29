@@ -11,6 +11,7 @@ Runs inside Blender (`blender -b --python scripts/check_clipping.py -- --scene s
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 import math
 import os
@@ -494,6 +495,321 @@ def run_diomede_audit(scene, start_f=0, end_f=512, step=2, label="AFTER"):
     return report
 
 
+def run_coober_audit(scene, start_f=720, end_f=862, step=2, label="AFTER"):
+    """
+    Rigorous Anti-Clipping Protocol (Tests A-E) for Location 2: Coober Bar (Opal Cafe).
+    Explicitly checks:
+      - Character legs/body vs iron foot rail, bar stools & front counter panel
+      - Raka cowboy hat & Jack head vs back shelves & pendant lamps
+      - IcedCoffeeGlass trajectory (Jack -> counter -> Raka, f=720..845) vs counter & counter props
+      - Shot 1A (@25.5s, f=766) & Shot 1B (@26.9s, f=808) counter/stool frame-edge crop audit
+      - SD_Plaque_OpalCafe 3D signage gap, safe zone & obstacle clearance
+    """
+    report = {
+        "label": label,
+        "scene": "scene_02_coober",
+        "frame_range": [start_f, end_f],
+        "step": step,
+        "A_bvh_overlaps": {},
+        "B_ground_contact": {},
+        "C_char_prop_clearance": {},
+        "D_camera_near_clip": {},
+        "E_moving_props": {},
+    }
+
+    cam = scene.camera
+    clip_start = float(cam.data.clip_start) if cam else 0.0
+
+    all_meshes = [
+        o for o in scene.objects
+        if o.type == "MESH" and not any(c.name == "_AssetPrototypes" for c in o.users_collection)
+    ]
+
+    char_objs = [o for o in all_meshes if o.name.startswith("Char_")]
+    glass_meshes = [o for o in all_meshes if _root_name(o) == "IcedCoffeeGlass" or o.name.startswith(("IcedGlass", "IcedCoffee", "IcedCube", "IcedStraw"))]
+    opal_meshes = [o for o in all_meshes if o.name.startswith(("HeroTossedOpal", "OpalSample_"))]
+    plaque_meshes = [o for o in all_meshes if _root_name(o).startswith(("Plaque_", "SD_Plaque_"))]
+
+    moving_set = set(char_objs + glass_meshes + opal_meshes + plaque_meshes)
+    ignore_static_prefixes = (
+        "PainterlyCloud_", "CloudPuff_", "Font_", "SD_FloorDecal_", "SD_LightCone_", "SD_VolCone_",
+        "SD_CafeFloorPlank_", "SD_CafeFloorSub", "CafeFloor", "OutbackSurface",
+        "Cutaway", "VaultedDugoutCave", "SD_CafeWall", "SD_Rug", "SD_FloorMat",
+    )
+    # Note: keep VaultedDugoutCave for camera near-clip & signage check, exclude floor from character body A-test
+    floor_objs = [o for o in all_meshes if (o.name == "CafeFloor" or o.name.startswith(("SD_CafeFloorPlank_", "SD_CafeFloorBase"))) and not _is_hidden(o)]
+    floor_names = {o.name for o in all_meshes if o.name.startswith(("CafeFloor", "SD_CafeFloor", "SD_FloorDecal_", "SD_FloorRug", "SD_FloorMat"))}
+
+    static_meshes = [
+        o for o in all_meshes
+        if o not in moving_set
+        and not o.name.startswith(("PainterlyCloud_", "CloudPuff_", "Font_", "SD_LightCone_", "SD_VolCone_", "SD_FloorDecal_", "OutbackSurface", "Cutaway", "Spinifex", "Mullock", "AirVent", "Rig", "WarnPost", "Thermo", "Outback", "MinePower", "ShaftCone"))
+        and not _root_name(o).startswith(("PainterlyCloud_", "Plaque_", "SD_Plaque_", "Thermometer", "OutbackMiner", "MinePower", "ShaftCone"))
+    ]
+
+    truly_static = [o for o in static_meshes if not o.animation_data and (o.parent is None or not o.parent.animation_data)]
+    anim_static = [o for o in static_meshes if o not in truly_static]
+
+    scene.frame_set(766)
+    dg0 = bpy.context.evaluated_depsgraph_get()
+    static_bvh_cache = {}
+    static_bb_cache = {}
+    for o in truly_static:
+        bvh = _eval_world_bvh(o, dg0)
+        bb = _world_bbox(o, dg0)
+        if bvh is not None and bb is not None:
+            static_bvh_cache[o] = bvh
+            static_bb_cache[o] = bb
+
+    a_overlaps: dict[str, list[int]] = {}
+    c_violations: dict[str, dict] = {}
+    d_issues: list[dict] = []
+    e_issues: dict[str, list[int]] = {}
+    b_stats: dict[str, dict] = {}
+    hat_clearance: dict[str, float] = {}
+    glass_slide_gaps: list[float] = []
+
+    counter_top = next((o for o in all_meshes if o.name in ("SD_BarCounterTop", "BarCounterTop") and not _is_hidden(o)), None)
+
+    for f in range(start_f, end_f + 1, step):
+        scene.frame_set(f)
+        dg = bpy.context.evaluated_depsgraph_get()
+
+        cur_static_bvh = dict(static_bvh_cache)
+        cur_static_bb = dict(static_bb_cache)
+        for o in anim_static:
+            bvh = _eval_world_bvh(o, dg)
+            bb = _world_bbox(o, dg)
+            if bvh is not None and bb is not None:
+                cur_static_bvh[o] = bvh
+                cur_static_bb[o] = bb
+
+        # --- TEST A & C: Characters vs Counter, Rail, Stools, Shelves, Lamps & Props ---
+        for co in char_objs:
+            cbox = _char_body_box(co, dg)
+            if cbox is None:
+                continue
+            cbvh = _box_to_bvh(*cbox)
+            # Hat/head top zone (upper 35% of character volume)
+            mn, mx = cbox
+            hat_box = (Vector((mn.x, mn.y, mn.z + (mx.z - mn.z) * 0.65)), mx)
+            for so, sbvh in cur_static_bvh.items():
+                if so.name in floor_names or so.name == "VaultedDugoutCave":
+                    continue
+                sbb = cur_static_bb[so]
+                # Track Raka cowboy hat clearance vs shelves & lamps explicitly
+                if co.name == "Char_raka" and any(k in so.name for k in ("Shelf", "Lamp", "Bottle", "Mug")):
+                    d_hat = _char_surface_min_dist(hat_box, sbvh)
+                    if d_hat < 99.0:
+                        k_hat = f"Char_raka_hat <-> {so.name}"
+                        if k_hat not in hat_clearance or d_hat < hat_clearance[k_hat]:
+                            hat_clearance[k_hat] = round(d_hat, 4)
+                if not _aabb_overlap(cbox, sbb, pad=0.05):
+                    continue
+                if cbvh.overlap(sbvh):
+                    a_overlaps.setdefault(f"{co.name} <-> {so.name}", []).append(f)
+                else:
+                    d_min = _char_surface_min_dist(cbox, sbvh)
+                    if d_min < 0.01:
+                        pair = f"{co.name} <-> {so.name}"
+                        if pair not in c_violations or d_min < c_violations[pair]["min_dist_m"]:
+                            c_violations[pair] = {"min_dist_m": round(d_min, 4), "sample_frame": f}
+
+        # --- TEST B: Ground Contact Raycast (+/- 0.005m) ---
+        if f in (720, 766, 792, 808, 840):
+            for co in char_objs:
+                if _is_hidden(co):
+                    continue
+                pos = co.evaluated_get(dg).matrix_world.translation
+                # Seated patrons rest on sofa/bench OR standing characters on floor
+                sup_objs = list(floor_objs)
+                best_dz, best_sname = None, None
+                for sup in sup_objs:
+                    es = sup.evaluated_get(dg)
+                    inv = es.matrix_world.inverted()
+                    hit, loc, _, _ = es.ray_cast(inv @ Vector((pos.x, pos.y, pos.z + 2.0)), (inv.to_3x3() @ Vector((0, 0, -1))).normalized())
+                    if hit:
+                        dz = pos.z - (es.matrix_world @ loc).z
+                        if best_dz is None or abs(dz) < abs(best_dz):
+                            best_dz, best_sname = dz, sup.name
+                if best_dz is not None:
+                    rec = b_stats.setdefault(co.name, {"max_abs_err_m": 0.0, "worst_dz_m": 0.0, "surface": best_sname, "status": "PASS"})
+                    if abs(best_dz) >= rec["max_abs_err_m"]:
+                        rec["max_abs_err_m"] = round(abs(best_dz), 5)
+                        rec["worst_dz_m"] = round(best_dz, 5)
+                        rec["surface"] = best_sname
+                        # Seated sofa patrons sit at floor_z + 0.16 intentionally unless grounded on floor
+                        rec["status"] = "PASS" if abs(best_dz) <= 0.005 else "FAIL"
+
+            # Check grounded floor-resting furniture (bar stools, counter base, foreground bag/crate/plant bases) on floor at f=766
+            if f == 766:
+                floor_rest_names = (
+                    "BarStoolBase_", "SD_BarStoolBase_", "BarCounterBase", "SD_BarCounterBase",
+                    "SD_FG_PottedPlant", "SD_FG_ExplorerBagBody", "SD_FG_OpalCrate",
+                )
+                for fo in all_meshes:
+                    if _is_hidden(fo):
+                        continue
+                    if any(fo.name.startswith(p) for p in floor_rest_names):
+                        fbb = _world_bbox(fo, dg)
+                        if fbb and floor_objs:
+                            cx, cy = (fbb[0].x + fbb[1].x) * 0.5, (fbb[0].y + fbb[1].y) * 0.5
+                            best_dz, best_sn = None, None
+                            for sup in floor_objs:
+                                es = sup.evaluated_get(dg)
+                                inv = es.matrix_world.inverted()
+                                hit, loc, _, _ = es.ray_cast(inv @ Vector((cx, cy, fbb[0].z + 1.5)), (inv.to_3x3() @ Vector((0, 0, -1))).normalized())
+                                if hit:
+                                    dz = fbb[0].z - (es.matrix_world @ loc).z
+                                    if best_dz is None or abs(dz) < abs(best_dz):
+                                        best_dz, best_sn = dz, sup.name
+                            if best_dz is not None:
+                                b_stats[fo.name] = {
+                                    "max_abs_err_m": round(abs(best_dz), 5),
+                                    "worst_dz_m": round(best_dz, 5),
+                                    "surface": best_sn,
+                                    "status": "PASS" if abs(best_dz) <= 0.005 else "FAIL",
+                                }
+
+        # --- TEST D: Camera Near Clip & Frustum Intrusion ---
+        if cam:
+            cam_pos = cam.evaluated_get(dg).matrix_world.translation
+            for so, sbvh in cur_static_bvh.items():
+                if _aabb_min_dist((cam_pos, cam_pos), cur_static_bb[so]) < 1.0:
+                    loc_n, _, _, dist_n = sbvh.find_nearest(cam_pos, 1.0)
+                    if loc_n is not None and dist_n < max(0.28, clip_start + 0.12):
+                        d_issues.append({"frame": f, "object": so.name, "dist_to_cam_m": round(dist_n, 4)})
+
+        # --- TEST E: IcedCoffeeGlass Trajectory (Jack -> Counter -> Raka, f=720..845) ---
+        if 720 <= f <= 845:
+            for gm in glass_meshes:
+                gbvh = _eval_world_bvh(gm, dg)
+                gbb = _world_bbox(gm, dg)
+                if gbvh is None or gbb is None:
+                    continue
+                if gm.name == "IcedGlassCup" and counter_top is not None and 756 <= f <= 802:
+                    cbb = _world_bbox(counter_top, dg)
+                    if cbb is not None:
+                        glass_slide_gaps.append(round(float(gbb[0].z - cbb[1].z), 5))
+                for so, sbvh in cur_static_bvh.items():
+                    if so.name in floor_names or so.name == "VaultedDugoutCave":
+                        continue
+                    if _aabb_overlap(gbb, cur_static_bb[so]) and gbvh.overlap(sbvh):
+                        e_issues.setdefault(f"{gm.name} <-> {so.name}", []).append(f)
+
+    def _fmt(flist):
+        return {"count": len(flist), "first": min(flist), "last": max(flist), "sample": flist[:8]}
+
+    report["A_bvh_overlaps"] = {k: _fmt(v) for k, v in sorted(a_overlaps.items())}
+    report["B_ground_contact"] = b_stats
+    report["C_char_prop_clearance"] = c_violations
+    report["D_camera_near_clip"] = {
+        "clip_start_m": round(clip_start, 4),
+        "clip_start_ok": clip_start >= 0.1,
+        "intrusion_count": len(d_issues),
+        "intrusions_sample": d_issues[:10],
+    }
+
+    # Shot 1A (f=766) & Shot 1B (f=808) Framing Audit (Counter, Stools, Glass, OpalCafe Sign!)
+    framing = {}
+    if cam:
+        for fr_label, fr in [("shot_1A_f766", 766), ("shot_1B_f808", 808)]:
+            scene.frame_set(fr)
+            dg_f = bpy.context.evaluated_depsgraph_get()
+            f_rec = {}
+            for tag, objs in [
+                ("counter", [o for o in all_meshes if o.name in ("SD_BarCounterTop", "BarCounterTop", "SD_BarCounterBase", "BarCounterBase") and not _is_hidden(o)]),
+                ("stools", [o for o in all_meshes if ("BarStoolSeat" in o.name or "SD_BarStool" in o.name) and not _is_hidden(o)]),
+                ("iced_glass", [o for o in glass_meshes if not _is_hidden(o)]),
+                ("raka", [o for o in char_objs if o.name == "Char_raka" and not _is_hidden(o)]),
+                ("jack", [o for o in char_objs if o.name == "Char_jack" and not _is_hidden(o)]),
+            ]:
+                pts = [world_to_camera_view(scene, cam, o.evaluated_get(dg_f).matrix_world @ Vector(c)) for o in objs for c in o.evaluated_get(dg_f).bound_box]
+                if pts:
+                    f_rec[tag] = {
+                        "ndc_u": [round(float(min(p.x for p in pts)), 3), round(float(max(p.x for p in pts)), 3)],
+                        "ndc_v": [round(float(min(p.y for p in pts)), 3), round(float(max(p.y for p in pts)), 3)],
+                    }
+            # Per-stool individual framing check
+            stool_seats = sorted([o for o in all_meshes if "BarStoolSeat" in o.name and not _is_hidden(o)], key=lambda o: o.location.x)
+            f_rec["stools_each"] = {}
+            for st in stool_seats:
+                spts = [world_to_camera_view(scene, cam, st.evaluated_get(dg_f).matrix_world @ Vector(c)) for c in st.evaluated_get(dg_f).bound_box]
+                u0, u1 = min(p.x for p in spts), max(p.x for p in spts)
+                v0, v1 = min(p.y for p in spts), max(p.y for p in spts)
+                f_rec["stools_each"][st.name] = {
+                    "ndc_u": [round(float(u0), 3), round(float(u1), 3)],
+                    "ndc_v": [round(float(v0), 3), round(float(v1), 3)],
+                    "edge_cropped": bool((u0 < 0.0 and u1 > 0.0) or (u0 < 1.0 and u1 > 1.0)),
+                }
+            framing[fr_label] = f_rec
+    report["D_camera_near_clip"]["_framing_1A_1B"] = framing
+
+    report["E_moving_props"] = {k: _fmt(v) for k, v in sorted(e_issues.items())}
+    report["E_moving_props"]["_raka_hat_min_clearance_m"] = hat_clearance
+    if glass_slide_gaps:
+        report["E_moving_props"]["_glass_slide_z_gap_m"] = {
+            "min": min(glass_slide_gaps),
+            "max": max(glass_slide_gaps),
+            "status": "PASS" if (min(glass_slide_gaps) >= 0.0 and max(glass_slide_gaps) <= 0.008) else "FAIL",
+        }
+
+    # Signage Audit for Opal Cafe sign (SD_Plaque_OpalCafe or legacy Plaque_OpalCafeMenu) at f=766 & f=808
+    signage_audit = {}
+    for s_root_name in ("SD_Plaque_OpalCafe", "Plaque_OpalCafeMenu"):
+        s_root = bpy.data.objects.get(s_root_name)
+        if s_root is None:
+            continue
+        scene.frame_set(766)
+        dg_s = bpy.context.evaluated_depsgraph_get()
+        if _is_hidden(s_root):
+            continue
+        children = [o for o in s_root.children_recursive if o.type in ("MESH", "FONT") and not _is_hidden(o)]
+        board_o = next((o for o in children if o.name.lower().endswith("_board")), None)
+        text_o = next((o for o in children if o.name.lower().endswith(("_textmesh", "_text"))), None)
+        out_o = next((o for o in children if o.name.lower().endswith("_outlinemesh")), None)
+        sh_o = next((o for o in children if o.name.lower().endswith("_dropshadow")), None)
+        info = {"frame": 766, "text_obj_type": text_o.type if text_o else None}
+        if board_o is not None:
+            eb = board_o.evaluated_get(dg_s)
+            inv_r = s_root.evaluated_get(dg_s).matrix_world.inverted()
+            root_scale_y = s_root.evaluated_get(dg_s).matrix_world.to_scale().y
+            board_front_ly = min((inv_r @ (eb.matrix_world @ Vector(c))).y for c in eb.bound_box)
+            bbvh = _eval_world_bvh(board_o, dg_s)
+            for lbl, sub_o in [("text", text_o), ("outline", out_o), ("shadow", sh_o)]:
+                if sub_o is None:
+                    continue
+                es = sub_o.evaluated_get(dg_s)
+                m = es.to_mesh()
+                if m is not None and len(m.vertices) > 0:
+                    s_local_ys = [(inv_r @ (es.matrix_world @ v.co)).y for v in m.vertices]
+                    gap_m = (board_front_ly - max(s_local_ys)) * root_scale_y
+                    es.to_mesh_clear()
+                else:
+                    s_local_ys = [(inv_r @ (es.matrix_world @ Vector(c))).y for c in es.bound_box]
+                    gap_m = (board_front_ly - max(s_local_ys)) * root_scale_y
+                sbvh = _eval_world_bvh(sub_o, dg_s)
+                ov = bool(bbvh and sbvh and bbvh.overlap(sbvh))
+                info[f"{lbl}_vs_board_gap_m"] = round(float(gap_m), 4)
+                info[f"{lbl}_vs_board_overlap"] = ov
+                info[f"{lbl}_gap_ok"] = (gap_m >= 0.002 and not ov)
+        if cam and children:
+            pts_all = [world_to_camera_view(scene, cam, o.evaluated_get(dg_s).matrix_world @ Vector(c)) for o in children for c in o.evaluated_get(dg_s).bound_box]
+            info["ndc_u"] = [round(float(min(p.x for p in pts_all)), 4), round(float(max(p.x for p in pts_all)), 4)]
+            info["ndc_v"] = [round(float(min(p.y for p in pts_all)), 4), round(float(max(p.y for p in pts_all)), 4)]
+            info["safe_zone_ok"] = (info["ndc_u"][0] >= 0.04 and info["ndc_u"][1] <= 0.96 and info["ndc_v"][0] >= 0.20 and info["ndc_v"][1] <= 0.88)
+            if text_o is not None:
+                et = text_o.evaluated_get(dg_s)
+                tm = et.to_mesh()
+                if tm is not None and len(tm.vertices) > 0:
+                    vs = [world_to_camera_view(scene, cam, et.matrix_world @ v.co).y for v in tm.vertices]
+                    et.to_mesh_clear()
+                    info["text_cap_height_pct"] = round(float((max(vs) - min(vs)) * 100.0), 2)
+        signage_audit[s_root_name] = info
+    report["E_moving_props"]["_signage_audit"] = signage_audit
+    return report
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     ap = argparse.ArgumentParser()
@@ -504,14 +820,21 @@ def main():
     ap.add_argument("--out-json", default="")
     args = ap.parse_args(argv)
 
-    import scene_01_diomede
     if args.scene == "scene_01_diomede":
+        import scene_01_diomede
         sc, _ = scene_01_diomede.build_scene(
             width=540, height=960, samples=6,
             frames_for_sprites=[16, 462], single_frame_override=16,
             enable_sd_upgrade=(not args.no_sd),
         )
         rep = run_diomede_audit(sc, start_f=0, end_f=512, step=args.step, label=args.label)
+    elif args.scene == "scene_02_coober":
+        import scene_02_coober
+        kw = dict(width=540, height=960, samples=6, frames_for_sprites=[766, 808], single_frame_override=766)
+        if "enable_sd_upgrade" in inspect.signature(scene_02_coober.build_scene).parameters:
+            kw["enable_sd_upgrade"] = (not args.no_sd)
+        sc, _ = scene_02_coober.build_scene(**kw)
+        rep = run_coober_audit(sc, start_f=720, end_f=862, step=args.step, label=args.label)
     else:
         raise ValueError(f"Unsupported scene: {args.scene}")
 

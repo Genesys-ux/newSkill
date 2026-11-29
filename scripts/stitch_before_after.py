@@ -90,10 +90,12 @@ def main():
     cols = 2
 
     is_diomede = (args.scene == "scene_01_diomede")
+    is_coober = (args.scene == "scene_02_coober")
+    has_extra = is_diomede or is_coober
     total_w = pad + cols * (cw + pad)
     header_h = 84
     main_rows_h = len(frames) * (ch + lbl_h + pad)
-    extra_h = (3 * (zh + lbl_h + pad) + (ch + lbl_h + pad)) if is_diomede else 0
+    extra_h = (3 * (zh + lbl_h + pad) + (ch + lbl_h + pad)) if has_extra else 0
     total_h = header_h + main_rows_h + extra_h + pad
 
     sheet = Image.new("RGB", (total_w, total_h), (16, 18, 26))
@@ -124,14 +126,25 @@ def main():
             draw.text((x + 10, cur_y + ch + 10), f"{tag} — @{ts:.1f}s (frame {f})", font=fl, fill=col_bd)
         cur_y += ch + lbl_h + pad
 
-    # --- DIOMEDE EXTRA VERIFICATION PANELS (200% Pier Zoom, 200% Signage Zoom, 540px Phone Sim!) ---
-    if is_diomede:
-        zoom_specs = [
-            # (frame, before_uv, after_uv, title_suffix)
-            (16,  (0.50, 0.15), (0.50, 0.15), "200% ZOOM DERMAGA (SERAT KAYU) @0.5s (f=16)"),
-            (462, (0.42, 0.25), (0.42, 0.25), "200% ZOOM DERMAGA (ANTI-MOIRE) @15.4s (f=462)"),
-            (462, (0.302, 0.545), (0.364, 0.684), "200% ZOOM PAPAN 'SENIN 09:00' @15.4s (f=462)"),
-        ]
+    # --- LOCATION EXTRA VERIFICATION PANELS (200% Detail Crops + 540px Phone Sim!) ---
+    if has_extra:
+        if is_diomede:
+            zoom_specs = [
+                (16,  (0.50, 0.15), (0.50, 0.15), "200% ZOOM DERMAGA (SERAT KAYU) @0.5s (f=16)"),
+                (462, (0.42, 0.25), (0.42, 0.25), "200% ZOOM DERMAGA (ANTI-MOIRE) @15.4s (f=462)"),
+                (462, (0.302, 0.545), (0.364, 0.684), "200% ZOOM PAPAN 'SENIN 09:00' @15.4s (f=462)"),
+            ]
+            phone_frame = 462
+            phone_ts_lbl = "@15.4s"
+        else:  # scene_02_coober
+            zoom_specs = [
+                (766, (0.52, 0.42), (0.52, 0.42), "200% ZOOM COUNTER, GELAS 1A & REL BESI @25.5s (f=766)"),
+                (808, (0.36, 0.36), (0.36, 0.36), "200% ZOOM RAKA CATCH 1B, KAKI & STOOL @26.9s (f=808)"),
+                (766, (0.366, 0.576), (0.462, 0.626), "200% ZOOM PAPAN 3D 'OPAL CAFE' @25.5s (f=766)"),
+            ]
+            phone_frame = 808
+            phone_ts_lbl = "@26.9s"
+
         for zf, uv_b, uv_a, ztitle in zoom_specs:
             for c, (tag, uv) in enumerate([("BEFORE", uv_b), ("AFTER", uv_a)]):
                 x = pad + c * (cw + pad)
@@ -145,25 +158,23 @@ def main():
             cur_y += zh + lbl_h + pad
 
         # --- PHONE-WIDTH SIMULATION (EXACT 540px WIDE!) ---
-        raw_after_462 = loaded.get(("AFTER", 462))
-        if raw_after_462 is not None:
-            phone_im = raw_after_462.resize((540, 960), Image.Resampling.LANCZOS)
-            phone_out = os.path.join(args.dir, f"{args.scene}_phone540_f0462.png")
+        raw_after_ph = loaded.get(("AFTER", phone_frame))
+        if raw_after_ph is not None:
+            phone_im = raw_after_ph.resize((540, 960), Image.Resampling.LANCZOS)
+            phone_out = os.path.join(args.dir, f"{args.scene}_phone540_f{phone_frame:04d}.png")
             phone_im.save(phone_out, quality=95)
             print("Saved 540px phone simulation:", phone_out)
 
-            # Left: Clean 540px Phone Simulation (1:1 pixels)
             x0 = pad
             sheet.paste(phone_im, (x0, cur_y))
             draw.rectangle([x0, cur_y, x0 + cw, cur_y + ch], outline=(110, 230, 170), width=3)
-            draw.text((x0 + 10, cur_y + ch + 10), "SIMULASI PONSEL 540px (1:1) — AFTER @15.4s", font=fl, fill=(110, 230, 170))
+            draw.text((x0 + 10, cur_y + ch + 10), f"SIMULASI PONSEL 540px (1:1) — AFTER {phone_ts_lbl}", font=fl, fill=(110, 230, 170))
 
-            # Right: Same 540px frame with Reels/TikTok 12% top & 20% bottom Safe-Zone overlay!
             x1 = pad + (cw + pad)
             safe_im = _draw_safe_zone_overlay(phone_im, fsm)
             sheet.paste(safe_im, (x1, cur_y))
             draw.rectangle([x1, cur_y, x1 + cw, cur_y + ch], outline=(245, 190, 90), width=3)
-            draw.text((x1 + 10, cur_y + ch + 10), "SAFE ZONE 12% ATAS / 20% BAWAH — @15.4s", font=fl, fill=(245, 190, 90))
+            draw.text((x1 + 10, cur_y + ch + 10), f"SAFE ZONE 12% ATAS / 20% BAWAH — {phone_ts_lbl}", font=fl, fill=(245, 190, 90))
 
     out_path = os.path.join(args.dir, f"{args.scene}_before_after_sheet.png")
     sheet.save(out_path, quality=95)
