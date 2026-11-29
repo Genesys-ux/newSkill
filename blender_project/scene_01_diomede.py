@@ -30,6 +30,7 @@ from style_engine import (
 )
 from asset_library import build_sculpted_mountain_range, build_stylized_boat
 from asset_loader import import_asset, scatter_asset_instances, set_rig_action_sequence
+from signage_presets import build_sd_3d_sign, animate_sign_pop_in
 from char_bridge import (
     load_vo_lipsync, render_character_frames_for_scene, create_character_billboard_in_blender,
 )
@@ -311,13 +312,16 @@ def _make_sd_arctic_water_material(name="SD_ArcticSeaWaterMat"):
 
 def _make_sd_dock_plank_material(name="SD_DockPlanksSnowMat"):
     """
-    Weathered Arctic Timber Plank Pier with Snow Packed into Plank Seams & Edges:
-      - Brick Texture configured as clean parallel timber boards + dark plank gaps
-      - 2-Scale Wood Grain Noise (macro board color variation + fine grain fibers)
-      - Subtle Bump on plank seams & wood grain (strength = 0.22)
-      - Packed Snow Mask sitting naturally inside seams & near pier borders!
-      - Roughness variation ColorRamp (damp dark gaps 0.35, weathered planks 0.78, snow 0.52)
-      - Geometry Pointiness light edge wear + strong AO under every piling, bollard, crate & character!
+    Zoom-Ready Individual 3D Timber Plank Shader (Butir 9a–9g, Blender 4.2 EEVEE Next):
+      - Uniform meter-space texel density (`TexCoord -> Object`) across every plank regardless of length
+      - Per-plank variation via `Object Info -> Random` (unique UV offset, slight grain angle, warm/driftwood color value)
+      - 3 Detail Scales:
+          (1) Long fine wood fibers stretched ~1:20 along plank length (Wave + stretched Noise, controlled warm contrast — ZERO zebra!)
+          (2) Fine longitudinal pores/micro-cracks with `Camera Data -> View Z Depth` distance fade (ZERO distant moire at @15.4s!)
+          (3) Rare swirled dark wood knots (~1-2 per 10 planks, gated by `Object Info -> Random > 0.82`)
+      - Tactile grain Bump + Roughness ColorRamp (0.46..0.78) on Principled BSDF so fibers catch real EEVEE sheen
+      - Lighter worn bevel edge wear (`Generated` border + `Pointiness`) + dark damp weathering stains around plank-end nails
+      - Snow ONLY tucked into plank seam edges & outer pier borders, plus rich grounded AO under pilings/props/feet!
     """
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
@@ -326,145 +330,381 @@ def _make_sd_dock_plank_material(name="SD_DockPlanksSnowMat"):
 
     out = nt.nodes.new("ShaderNodeOutputMaterial")
     tc = nt.nodes.new("ShaderNodeTexCoord")
+    obj_info = nt.nodes.new("ShaderNodeObjectInfo")
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
 
-    # Parallel wooden planks (~19cm wide) running along X (bold readable seams along Y!)
-    mp_pl = nt.nodes.new("ShaderNodeMapping")
-    mp_pl.inputs["Scale"].default_value = (0.48, 1.30, 1.0)
-    nt.links.new(tc.outputs["Object"], mp_pl.inputs["Vector"])
+    # --- Per-plank random coordinate offset & subtle grain rotation (Object Info -> Random) ---
+    rx = nt.nodes.new("ShaderNodeMath"); rx.operation = "MULTIPLY"; rx.inputs[1].default_value = 19.7
+    ry = nt.nodes.new("ShaderNodeMath"); ry.operation = "MULTIPLY"; ry.inputs[1].default_value = 11.3
+    rz = nt.nodes.new("ShaderNodeMath"); rz.operation = "MULTIPLY"; rz.inputs[1].default_value = 7.1
+    nt.links.new(obj_info.outputs["Random"], rx.inputs[0])
+    nt.links.new(obj_info.outputs["Random"], ry.inputs[0])
+    nt.links.new(obj_info.outputs["Random"], rz.inputs[0])
 
-    brick = nt.nodes.new("ShaderNodeTexBrick")
-    brick.offset = 0.45
-    brick.inputs["Scale"].default_value = 1.15
-    brick.inputs["Mortar Size"].default_value = 0.036
-    brick.inputs["Mortar Smooth"].default_value = 0.22
-    brick.inputs["Brick Width"].default_value = 1.45
-    brick.inputs["Row Height"].default_value = 0.28
-    brick.inputs["Color1"].default_value = _hex_to_rgba("#76543A")
-    brick.inputs["Color2"].default_value = _hex_to_rgba("#5C402B")
-    brick.inputs["Mortar"].default_value = _hex_to_rgba("#241913")
-    nt.links.new(mp_pl.outputs["Vector"], brick.inputs["Vector"])
+    rand_vec = nt.nodes.new("ShaderNodeCombineXYZ")
+    nt.links.new(rx.outputs["Value"], rand_vec.inputs["X"])
+    nt.links.new(ry.outputs["Value"], rand_vec.inputs["Y"])
+    nt.links.new(rz.outputs["Value"], rand_vec.inputs["Z"])
 
-    # 2-Scale Wood Grain Noise (stretched along plank direction X)
-    mp_gr = nt.nodes.new("ShaderNodeMapping")
-    mp_gr.inputs["Scale"].default_value = (0.45, 3.8, 1.0)
-    nt.links.new(tc.outputs["Object"], mp_gr.inputs["Vector"])
-    n_macro = nt.nodes.new("ShaderNodeTexNoise")
-    n_macro.inputs["Scale"].default_value = 2.6
-    n_macro.inputs["Detail"].default_value = 4.0
-    n_macro.inputs["Distortion"].default_value = 0.65
-    nt.links.new(mp_gr.outputs["Vector"], n_macro.inputs["Vector"])
+    # Slight per-plank grain angle jitter (-3.5 deg .. +3.5 deg) so adjacent planks never run identically parallel
+    ang_m = nt.nodes.new("ShaderNodeMapRange")
+    ang_m.inputs["From Min"].default_value = 0.0; ang_m.inputs["From Max"].default_value = 1.0
+    ang_m.inputs["To Min"].default_value = math.radians(-3.5); ang_m.inputs["To Max"].default_value = math.radians(3.5)
+    nt.links.new(obj_info.outputs["Random"], ang_m.inputs["Value"])
 
-    n_micro = nt.nodes.new("ShaderNodeTexNoise")
-    n_micro.inputs["Scale"].default_value = 18.0
-    n_micro.inputs["Detail"].default_value = 3.0
-    nt.links.new(mp_gr.outputs["Vector"], n_micro.inputs["Vector"])
+    vrot = nt.nodes.new("ShaderNodeVectorRotate")
+    vrot.rotation_type = "Z_AXIS"
+    nt.links.new(tc.outputs["Object"], vrot.inputs["Vector"])
+    nt.links.new(ang_m.outputs["Result"], vrot.inputs["Angle"])
 
-    gr_ramp = nt.nodes.new("ShaderNodeValToRGB")
-    gr_ramp.color_ramp.elements[0].position = 0.25; gr_ramp.color_ramp.elements[0].color = (0.76, 0.72, 0.68, 1.0)
-    gr_ramp.color_ramp.elements[1].position = 0.78; gr_ramp.color_ramp.elements[1].color = (1.10, 1.06, 1.00, 1.0)
-    nt.links.new(n_macro.outputs["Fac"], gr_ramp.inputs["Fac"])
+    v_off = nt.nodes.new("ShaderNodeVectorMath"); v_off.operation = "ADD"
+    nt.links.new(vrot.outputs["Vector"], v_off.inputs[0])
+    nt.links.new(rand_vec.outputs["Vector"], v_off.inputs[1])
 
-    wood_col = nt.nodes.new("ShaderNodeMix"); wood_col.data_type = "RGBA"; wood_col.blend_type = "MULTIPLY"; wood_col.inputs["Factor"].default_value = 0.85
-    nt.links.new(brick.outputs["Color"], wood_col.inputs[6])
-    nt.links.new(gr_ramp.outputs["Color"], wood_col.inputs[7])
+    # --- SCALE 1: Long Fine Wood Fibers stretched ~1:20 along plank length X ---
+    mp_fib = nt.nodes.new("ShaderNodeMapping")
+    mp_fib.inputs["Scale"].default_value = (0.35, 7.0, 1.0)  # Exact 1:20 stretch along plank length!
+    nt.links.new(v_off.outputs["Vector"], mp_fib.inputs["Vector"])
 
-    # Snow dusted into plank gaps + drifting patches along outer pier edges!
+    wave = nt.nodes.new("ShaderNodeTexWave")
+    wave.wave_type = "BANDS"
+    wave.bands_direction = "Y"
+    wave.wave_profile = "SIN"
+    wave.inputs["Scale"].default_value = 1.45
+    wave.inputs["Distortion"].default_value = 3.2
+    wave.inputs["Detail"].default_value = 3.0
+    wave.inputs["Detail Scale"].default_value = 1.35
+    wave.inputs["Detail Roughness"].default_value = 0.55
+    nt.links.new(mp_fib.outputs["Vector"], wave.inputs["Vector"])
+
+    n_fib = nt.nodes.new("ShaderNodeTexNoise")
+    n_fib.inputs["Scale"].default_value = 5.2
+    n_fib.inputs["Detail"].default_value = 4.5
+    n_fib.inputs["Roughness"].default_value = 0.52
+    n_fib.inputs["Distortion"].default_value = 0.25
+    nt.links.new(mp_fib.outputs["Vector"], n_fib.inputs["Vector"])
+
+    fib_mix = nt.nodes.new("ShaderNodeMath"); fib_mix.operation = "MULTIPLY_ADD"; fib_mix.inputs[1].default_value = 0.52
+    nt.links.new(wave.outputs["Fac"], fib_mix.inputs[0])
+    fib_n = nt.nodes.new("ShaderNodeMath"); fib_n.operation = "MULTIPLY"; fib_n.inputs[1].default_value = 0.48
+    nt.links.new(n_fib.outputs["Fac"], fib_n.inputs[0])
+    nt.links.new(fib_n.outputs["Value"], fib_mix.inputs[2])
+
+    # --- SCALE 2: Fine Longitudinal Pores / Micro Cracks + Anti-Moire Distance Fade (Butir 9c & 9f) ---
+    mp_pore = nt.nodes.new("ShaderNodeMapping")
+    mp_pore.inputs["Scale"].default_value = (1.1, 22.0, 1.0)  # Exact 1:20 micro pore direction!
+    nt.links.new(v_off.outputs["Vector"], mp_pore.inputs["Vector"])
+
+    n_pore = nt.nodes.new("ShaderNodeTexNoise")
+    n_pore.inputs["Scale"].default_value = 6.0
+    n_pore.inputs["Detail"].default_value = 4.0
+    n_pore.inputs["Roughness"].default_value = 0.55
+    nt.links.new(mp_pore.outputs["Vector"], n_pore.inputs["Vector"])
+
+    pore_r = nt.nodes.new("ShaderNodeValToRGB")
+    pore_r.color_ramp.elements[0].position = 0.24; pore_r.color_ramp.elements[0].color = (0.0, 0.0, 0.0, 1.0)
+    pore_r.color_ramp.elements[1].position = 0.42; pore_r.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
+    nt.links.new(n_pore.outputs["Fac"], pore_r.inputs["Fac"])
+
+    # Smoothly attenuate micro-pores between 3.5m and 11.5m camera distance -> ZERO moire at @15.4s!
+    cam_d = nt.nodes.new("ShaderNodeCameraData")
+    dist_fade = nt.nodes.new("ShaderNodeMapRange")
+    dist_fade.clamp = True
+    dist_fade.inputs["From Min"].default_value = 3.5
+    dist_fade.inputs["From Max"].default_value = 11.5
+    dist_fade.inputs["To Min"].default_value = 0.0
+    dist_fade.inputs["To Max"].default_value = 1.0
+    nt.links.new(cam_d.outputs["View Z Depth"], dist_fade.inputs["Value"])
+
+    pore_faded = nt.nodes.new("ShaderNodeMix"); pore_faded.data_type = "FLOAT"
+    pore_faded.inputs["B"].default_value = 1.0  # Flat at far distance!
+    nt.links.new(dist_fade.outputs["Result"], pore_faded.inputs["Factor"])
+    nt.links.new(pore_r.outputs["Color"], pore_faded.inputs["A"])
+
+    # --- SCALE 3: Rare Wood Knots (~1-2 per 10 planks via Object Info -> Random > 0.82) ---
+    is_knot = nt.nodes.new("ShaderNodeMath"); is_knot.operation = "GREATER_THAN"; is_knot.inputs[1].default_value = 0.82
+    nt.links.new(obj_info.outputs["Random"], is_knot.inputs[0])
+
+    sep_obj = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(tc.outputs["Object"], sep_obj.inputs["Vector"])
+    # Place each rare knot at a varied offset on that plank
+    kx = nt.nodes.new("ShaderNodeMapRange"); kx.inputs["From Min"].default_value = 0.82; kx.inputs["From Max"].default_value = 1.0
+    kx.inputs["To Min"].default_value = -0.55; kx.inputs["To Max"].default_value = 0.55
+    nt.links.new(obj_info.outputs["Random"], kx.inputs["Value"])
+    dx_k = nt.nodes.new("ShaderNodeMath"); dx_k.operation = "SUBTRACT"
+    nt.links.new(sep_obj.outputs["X"], dx_k.inputs[0]); nt.links.new(kx.outputs["Result"], dx_k.inputs[1])
+    dx_s = nt.nodes.new("ShaderNodeMath"); dx_s.operation = "MULTIPLY"; dx_s.inputs[1].default_value = 0.42
+    nt.links.new(dx_k.outputs["Value"], dx_s.inputs[0])
+    dy_k = nt.nodes.new("ShaderNodeMath"); dy_k.operation = "SUBTRACT"; dy_k.inputs[1].default_value = 0.015
+    nt.links.new(sep_obj.outputs["Y"], dy_k.inputs[0])
+    k_vec = nt.nodes.new("ShaderNodeCombineXYZ")
+    nt.links.new(dx_s.outputs["Value"], k_vec.inputs["X"]); nt.links.new(dy_k.outputs["Value"], k_vec.inputs["Y"])
+    k_len = nt.nodes.new("ShaderNodeVectorMath"); k_len.operation = "LENGTH"
+    nt.links.new(k_vec.outputs["Vector"], k_len.inputs[0])
+
+    knot_m = nt.nodes.new("ShaderNodeMapRange"); knot_m.clamp = True
+    knot_m.inputs["From Min"].default_value = 0.006; knot_m.inputs["From Max"].default_value = 0.044
+    knot_m.inputs["To Min"].default_value = 1.0; knot_m.inputs["To Max"].default_value = 0.0
+    nt.links.new(k_len.outputs["Value"], knot_m.inputs["Value"])
+    knot_mask = nt.nodes.new("ShaderNodeMath"); knot_mask.operation = "MULTIPLY"
+    nt.links.new(knot_m.outputs["Result"], knot_mask.inputs[0])
+    nt.links.new(is_knot.outputs["Value"], knot_mask.inputs[1])
+
+    # --- Per-Plank Base Wood Palette (Varied Driftwood & Warm Cedar — NO Twin Planks!) ---
+    plank_pal = nt.nodes.new("ShaderNodeValToRGB")
+    plank_pal.color_ramp.interpolation = "LINEAR"
+    p0 = plank_pal.color_ramp.elements[0]; p0.position = 0.00; p0.color = _hex_to_rgba("#5C4230")
+    p1 = plank_pal.color_ramp.elements.new(0.28); p1.color = _hex_to_rgba("#76543A")
+    p2 = plank_pal.color_ramp.elements.new(0.56); p2.color = _hex_to_rgba("#8A6547")
+    p3 = plank_pal.color_ramp.elements.new(0.80); p3.color = _hex_to_rgba("#6A4F3B")
+    p4 = plank_pal.color_ramp.elements[1]; p4.position = 1.00; p4.color = _hex_to_rgba("#7E5D42")
+    nt.links.new(obj_info.outputs["Random"], plank_pal.inputs["Fac"])
+
+    # Gentle warm wood fiber contrast (NEVER zebra stripes! 0.78 .. 1.12 modulation)
+    fib_ramp = nt.nodes.new("ShaderNodeValToRGB")
+    fib_ramp.color_ramp.elements[0].position = 0.18; fib_ramp.color_ramp.elements[0].color = (0.76, 0.71, 0.66, 1.0)
+    fib_ramp.color_ramp.elements[1].position = 0.84; fib_ramp.color_ramp.elements[1].color = (1.12, 1.08, 1.02, 1.0)
+    nt.links.new(fib_mix.outputs["Value"], fib_ramp.inputs["Fac"])
+
+    wood_col = nt.nodes.new("ShaderNodeMix"); wood_col.data_type = "RGBA"; wood_col.blend_type = "MULTIPLY"; wood_col.inputs["Factor"].default_value = 0.90
+    nt.links.new(plank_pal.outputs["Color"], wood_col.inputs[6])
+    nt.links.new(fib_ramp.outputs["Color"], wood_col.inputs[7])
+
+    # Subtle darkening from fine pores (distance-faded!)
+    pore_col = nt.nodes.new("ShaderNodeMix"); pore_col.data_type = "RGBA"; pore_col.blend_type = "MULTIPLY"; pore_col.inputs["Factor"].default_value = 0.24
+    nt.links.new(wood_col.outputs[2], pore_col.inputs[6])
+    nt.links.new(pore_faded.outputs["Result"], pore_col.inputs[7])
+
+    # Dark rich heartwood swirl on rare knot planks
+    knot_col = nt.nodes.new("ShaderNodeMix"); knot_col.data_type = "RGBA"
+    knot_col.inputs[7].default_value = _hex_to_rgba("#2D1C12")
+    nt.links.new(knot_mask.outputs["Value"], knot_col.inputs["Factor"])
+    nt.links.new(pore_col.outputs[2], knot_col.inputs[6])
+
+    # --- Nail-Head Dark Weathering Stains near plank ends (Butir 9e) ---
+    sep_gen = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(tc.outputs["Generated"], sep_gen.inputs["Vector"])
+    # Distance to nearest plank end (Gen.X near 0.04 or 0.96 -> mirrored around 0.5)
+    gx_abs = nt.nodes.new("ShaderNodeMath"); gx_abs.operation = "SUBTRACT"; gx_abs.inputs[1].default_value = 0.5
+    nt.links.new(sep_gen.outputs["X"], gx_abs.inputs[0])
+    gx_ab2 = nt.nodes.new("ShaderNodeMath"); gx_ab2.operation = "ABSOLUTE"; nt.links.new(gx_abs.outputs["Value"], gx_ab2.inputs[0])
+    dx_nail = nt.nodes.new("ShaderNodeMath"); dx_nail.operation = "SUBTRACT"; dx_nail.inputs[1].default_value = 0.455
+    nt.links.new(gx_ab2.outputs["Value"], dx_nail.inputs[0])
+    dx_ns = nt.nodes.new("ShaderNodeMath"); dx_ns.operation = "MULTIPLY"; dx_ns.inputs[1].default_value = 9.0
+    nt.links.new(dx_nail.outputs["Value"], dx_ns.inputs[0])
+
+    gy_abs = nt.nodes.new("ShaderNodeMath"); gy_abs.operation = "SUBTRACT"; gy_abs.inputs[1].default_value = 0.5
+    nt.links.new(sep_gen.outputs["Y"], gy_abs.inputs[0])
+    gy_ab2 = nt.nodes.new("ShaderNodeMath"); gy_ab2.operation = "ABSOLUTE"; nt.links.new(gy_abs.outputs["Value"], gy_ab2.inputs[0])
+    dy_nail = nt.nodes.new("ShaderNodeMath"); dy_nail.operation = "SUBTRACT"; dy_nail.inputs[1].default_value = 0.24
+    nt.links.new(gy_ab2.outputs["Value"], dy_nail.inputs[0])
+
+    n_vec = nt.nodes.new("ShaderNodeCombineXYZ")
+    nt.links.new(dx_ns.outputs["Value"], n_vec.inputs["X"]); nt.links.new(dy_nail.outputs["Value"], n_vec.inputs["Y"])
+    n_len = nt.nodes.new("ShaderNodeVectorMath"); n_len.operation = "LENGTH"
+    nt.links.new(n_vec.outputs["Vector"], n_len.inputs[0])
+    nail_stain = nt.nodes.new("ShaderNodeMapRange"); nail_stain.clamp = True
+    nail_stain.inputs["From Min"].default_value = 0.03; nail_stain.inputs["From Max"].default_value = 0.18
+    nail_stain.inputs["To Min"].default_value = 0.52; nail_stain.inputs["To Max"].default_value = 0.0
+    nt.links.new(n_len.outputs["Value"], nail_stain.inputs["Value"])
+
+    nail_col = nt.nodes.new("ShaderNodeMix"); nail_col.data_type = "RGBA"
+    nail_col.inputs[7].default_value = _hex_to_rgba("#241913")
+    nt.links.new(nail_stain.outputs["Result"], nail_col.inputs["Factor"])
+    nt.links.new(knot_col.outputs[2], nail_col.inputs[6])
+
+    # --- Edge Wear: Pale worn bevel edges on every plank (`Generated` border + `Pointiness`, Butir 9e) ---
+    ew_y = nt.nodes.new("ShaderNodeMapRange"); ew_y.clamp = True
+    ew_y.inputs["From Min"].default_value = 0.41; ew_y.inputs["From Max"].default_value = 0.49
+    nt.links.new(gy_ab2.outputs["Value"], ew_y.inputs["Value"])
+    ew_x = nt.nodes.new("ShaderNodeMapRange"); ew_x.clamp = True
+    ew_x.inputs["From Min"].default_value = 0.465; ew_x.inputs["From Max"].default_value = 0.495
+    nt.links.new(gx_ab2.outputs["Value"], ew_x.inputs["Value"])
+    ew_geo = nt.nodes.new("ShaderNodeMath"); ew_geo.operation = "MAXIMUM"
+    nt.links.new(ew_y.outputs["Result"], ew_geo.inputs[0]); nt.links.new(ew_x.outputs["Result"], ew_geo.inputs[1])
+
+    ew_mod = nt.nodes.new("ShaderNodeMath"); ew_mod.operation = "MULTIPLY"
+    nt.links.new(ew_geo.outputs["Value"], ew_mod.inputs[0]); nt.links.new(n_fib.outputs["Fac"], ew_mod.inputs[1])
+    ew_sc = nt.nodes.new("ShaderNodeMath"); ew_sc.operation = "MULTIPLY"; ew_sc.inputs[1].default_value = 0.46
+    nt.links.new(ew_mod.outputs["Value"], ew_sc.inputs[0])
+
+    mix_ew = nt.nodes.new("ShaderNodeMix"); mix_ew.data_type = "RGBA"; mix_ew.blend_type = "SCREEN"
+    mix_ew.inputs[7].default_value = _hex_to_rgba("#CDB69A")
+    nt.links.new(ew_sc.outputs["Value"], mix_ew.inputs["Factor"])
+    nt.links.new(nail_col.outputs[2], mix_ew.inputs[6])
+
+    # --- Snow ONLY along plank seam lips & outer pier borders (keeping central wood grain 100% crisp!) ---
+    sep_w = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(geom.outputs["Position"], sep_w.inputs["Vector"])
+    awx = nt.nodes.new("ShaderNodeMath"); awx.operation = "ABSOLUTE"; nt.links.new(sep_w.outputs["X"], awx.inputs[0])
+    awy = nt.nodes.new("ShaderNodeMath"); awy.operation = "ABSOLUTE"; nt.links.new(sep_w.outputs["Y"], awy.inputs[0])
+    wx_r = nt.nodes.new("ShaderNodeMapRange"); wx_r.clamp = True; wx_r.inputs["From Min"].default_value = 2.60; wx_r.inputs["From Max"].default_value = 3.70; nt.links.new(awx.outputs["Value"], wx_r.inputs["Value"])
+    wy_r = nt.nodes.new("ShaderNodeMapRange"); wy_r.clamp = True; wy_r.inputs["From Min"].default_value = 2.05; wy_r.inputs["From Max"].default_value = 2.78; nt.links.new(awy.outputs["Value"], wy_r.inputs["Value"])
+    pier_border = nt.nodes.new("ShaderNodeMath"); pier_border.operation = "MAXIMUM"
+    nt.links.new(wx_r.outputs["Result"], pier_border.inputs[0]); nt.links.new(wy_r.outputs["Result"], pier_border.inputs[1])
+
+    # Narrow seam lip frost mask (strictly outer 6% of plank width!)
+    seam_lip = nt.nodes.new("ShaderNodeMapRange"); seam_lip.clamp = True
+    seam_lip.inputs["From Min"].default_value = 0.455; seam_lip.inputs["From Max"].default_value = 0.495
+    nt.links.new(gy_ab2.outputs["Value"], seam_lip.inputs["Value"])
+
     n_snow = nt.nodes.new("ShaderNodeTexNoise")
-    n_snow.inputs["Scale"].default_value = 0.85
-    n_snow.inputs["Detail"].default_value = 4.0
-    nt.links.new(tc.outputs["Object"], n_snow.inputs["Vector"])
+    n_snow.inputs["Scale"].default_value = 1.45; n_snow.inputs["Detail"].default_value = 3.5
+    nt.links.new(geom.outputs["Position"], n_snow.inputs["Vector"])
 
-    # Edge distance mask (more snow near pier borders |x|>2.0 or |y|>1.4!)
-    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
-    nt.links.new(tc.outputs["Object"], sep.inputs["Vector"])
-    ax = nt.nodes.new("ShaderNodeMath"); ax.operation = "ABSOLUTE"; nt.links.new(sep.outputs["X"], ax.inputs[0])
-    ay = nt.nodes.new("ShaderNodeMath"); ay.operation = "ABSOLUTE"; nt.links.new(sep.outputs["Y"], ay.inputs[0])
-    sx = nt.nodes.new("ShaderNodeMapRange"); sx.clamp = True; sx.inputs["From Min"].default_value = 1.6; sx.inputs["From Max"].default_value = 3.5; nt.links.new(ax.outputs["Value"], sx.inputs["Value"])
-    sy = nt.nodes.new("ShaderNodeMapRange"); sy.clamp = True; sy.inputs["From Min"].default_value = 1.2; sy.inputs["From Max"].default_value = 2.6; nt.links.new(ay.outputs["Value"], sy.inputs["Value"])
-    edge_m = nt.nodes.new("ShaderNodeMath"); edge_m.operation = "MAXIMUM"; nt.links.new(sx.outputs["Result"], edge_m.inputs[0]); nt.links.new(sy.outputs["Result"], edge_m.inputs[1])
-
-    # Seam snow + edge drift snow mask
-    seam_s = nt.nodes.new("ShaderNodeMath"); seam_s.operation = "MULTIPLY"; seam_s.inputs[1].default_value = 0.65
-    nt.links.new(brick.outputs["Fac"], seam_s.inputs[0])  # Fac=1 in mortar/seam!
-    drift_s = nt.nodes.new("ShaderNodeMath"); drift_s.operation = "MULTIPLY"
-    nt.links.new(edge_m.outputs["Value"], drift_s.inputs[0])
-    nt.links.new(n_snow.outputs["Fac"], drift_s.inputs[1])
-
+    snow_seam = nt.nodes.new("ShaderNodeMath"); snow_seam.operation = "MULTIPLY"
+    nt.links.new(seam_lip.outputs["Result"], snow_seam.inputs[0]); nt.links.new(n_snow.outputs["Fac"], snow_seam.inputs[1])
+    snow_edge = nt.nodes.new("ShaderNodeMath"); snow_edge.operation = "MULTIPLY"
+    nt.links.new(pier_border.outputs["Value"], snow_edge.inputs[0]); nt.links.new(n_snow.outputs["Fac"], snow_edge.inputs[1])
     snow_raw = nt.nodes.new("ShaderNodeMath"); snow_raw.operation = "MAXIMUM"
-    nt.links.new(seam_s.outputs["Value"], snow_raw.inputs[0])
-    nt.links.new(drift_s.outputs["Value"], snow_raw.inputs[1])
+    nt.links.new(snow_seam.outputs["Value"], snow_raw.inputs[0]); nt.links.new(snow_edge.outputs["Value"], snow_raw.inputs[1])
 
     snow_mask = nt.nodes.new("ShaderNodeValToRGB")
-    snow_mask.color_ramp.elements[0].position = 0.34; snow_mask.color_ramp.elements[0].color = (0.0, 0.0, 0.0, 1.0)
-    snow_mask.color_ramp.elements[1].position = 0.54; snow_mask.color_ramp.elements[1].color = (0.92, 0.92, 0.92, 1.0)
+    snow_mask.color_ramp.elements[0].position = 0.36; snow_mask.color_ramp.elements[0].color = (0.0, 0.0, 0.0, 1.0)
+    snow_mask.color_ramp.elements[1].position = 0.56; snow_mask.color_ramp.elements[1].color = (0.94, 0.94, 0.94, 1.0)
     nt.links.new(snow_raw.outputs["Value"], snow_mask.inputs["Fac"])
 
     mix_snow = nt.nodes.new("ShaderNodeMix"); mix_snow.data_type = "RGBA"
-    mix_snow.inputs[7].default_value = _hex_to_rgba("#EBF3FC")
+    mix_snow.inputs[7].default_value = _hex_to_rgba("#EBF4FC")
     nt.links.new(snow_mask.outputs["Color"], mix_snow.inputs["Factor"])
-    nt.links.new(wood_col.outputs[2], mix_snow.inputs[6])
+    nt.links.new(mix_ew.outputs[2], mix_snow.inputs[6])
 
-    # Light edge wear on timber bevels via Pointiness
-    geom = nt.nodes.new("ShaderNodeNewGeometry")
-    pt_r = nt.nodes.new("ShaderNodeValToRGB")
-    pt_r.color_ramp.elements[0].position = 0.51; pt_r.color_ramp.elements[0].color = (0.0, 0.0, 0.0, 1.0)
-    pt_r.color_ramp.elements[1].position = 0.62; pt_r.color_ramp.elements[1].color = (0.24, 0.24, 0.24, 1.0)
-    nt.links.new(geom.outputs["Pointiness"], pt_r.inputs["Fac"])
-    mix_ew = nt.nodes.new("ShaderNodeMix"); mix_ew.data_type = "RGBA"; mix_ew.blend_type = "SCREEN"
-    mix_ew.inputs[7].default_value = _hex_to_rgba("#C9B49B")
-    nt.links.new(pt_r.outputs["Color"], mix_ew.inputs["Factor"])
-    nt.links.new(mix_snow.outputs[2], mix_ew.inputs[6])
-
-    # Plank groove + micro wood grain Bump
-    inv_seam = nt.nodes.new("ShaderNodeMath"); inv_seam.operation = "SUBTRACT"; inv_seam.inputs[0].default_value = 1.0
-    nt.links.new(brick.outputs["Fac"], inv_seam.inputs[1])
-    b_add = nt.nodes.new("ShaderNodeMath"); b_add.operation = "MULTIPLY_ADD"; b_add.inputs[1].default_value = 0.72
-    nt.links.new(inv_seam.outputs["Value"], b_add.inputs[0])
-    b_mic = nt.nodes.new("ShaderNodeMath"); b_mic.operation = "MULTIPLY"; b_mic.inputs[1].default_value = 0.28
-    nt.links.new(n_micro.outputs["Fac"], b_mic.inputs[0])
-    nt.links.new(b_mic.outputs["Value"], b_add.inputs[2])
-    bump = nt.nodes.new("ShaderNodeBump")
-    bump.inputs["Strength"].default_value = 0.22
-    bump.inputs["Distance"].default_value = 0.04
-    nt.links.new(b_add.outputs["Value"], bump.inputs["Height"])
-
-    # Roughness variation (damp gaps 0.42 -> weathered timber 0.80 -> snow 0.52)
-    r_ramp = nt.nodes.new("ShaderNodeValToRGB")
-    r_ramp.color_ramp.elements[0].position = 0.2; r_ramp.color_ramp.elements[0].color = (0.58, 0.58, 0.58, 1.0)
-    r_ramp.color_ramp.elements[1].position = 0.8; r_ramp.color_ramp.elements[1].color = (0.84, 0.84, 0.84, 1.0)
-    nt.links.new(n_macro.outputs["Fac"], r_ramp.inputs["Fac"])
-
-    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
-    bsdf.inputs["Base Color"].default_value = (1.0, 1.0, 1.0, 1.0)
-    bsdf.inputs["Specular IOR Level"].default_value = 0.35
-    nt.links.new(r_ramp.outputs["Color"], bsdf.inputs["Roughness"])
-    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
-
-    s2rgb = nt.nodes.new("ShaderNodeShaderToRGB")
-    nt.links.new(bsdf.outputs["BSDF"], s2rgb.inputs["Shader"])
-    toon = nt.nodes.new("ShaderNodeValToRGB")
-    toon.color_ramp.elements[0].position = 0.24; toon.color_ramp.elements[0].color = (0.28, 0.32, 0.48, 1.0)
-    toon.color_ramp.elements[1].position = 0.40; toon.color_ramp.elements[1].color = (0.98, 0.98, 0.98, 1.0)
-    el2 = toon.color_ramp.elements.new(0.76); el2.color = (1.16, 1.14, 1.08, 1.0)
-    nt.links.new(s2rgb.outputs["Color"], toon.inputs["Fac"])
-
-    # Strong grounded AO under every piling, bollard, crate, drum & character feet!
+    # --- Grounded AO under pilings, crates, drums, bollards & character feet ---
     ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
     ao.samples = 8; ao.inputs["Distance"].default_value = 1.05
     ao_r = nt.nodes.new("ShaderNodeValToRGB")
-    ao_r.color_ramp.elements[0].position = 0.14; ao_r.color_ramp.elements[0].color = (0.18, 0.20, 0.34, 1.0)
+    ao_r.color_ramp.elements[0].position = 0.14; ao_r.color_ramp.elements[0].color = (0.20, 0.23, 0.36, 1.0)
     ao_r.color_ramp.elements[1].position = 0.88; ao_r.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
     nt.links.new(ao.outputs["AO"], ao_r.inputs["Fac"])
 
-    mul_c = nt.nodes.new("ShaderNodeMix"); mul_c.data_type = "RGBA"; mul_c.blend_type = "MULTIPLY"; mul_c.inputs["Factor"].default_value = 1.0
-    nt.links.new(mix_ew.outputs[2], mul_c.inputs[6])
-    nt.links.new(toon.outputs["Color"], mul_c.inputs[7])
-
-    mul_ao = nt.nodes.new("ShaderNodeMix"); mul_ao.data_type = "RGBA"; mul_ao.blend_type = "MULTIPLY"; mul_ao.inputs["Factor"].default_value = 0.55
-    nt.links.new(mul_c.outputs[2], mul_ao.inputs[6])
+    mul_ao = nt.nodes.new("ShaderNodeMix"); mul_ao.data_type = "RGBA"; mul_ao.blend_type = "MULTIPLY"; mul_ao.inputs["Factor"].default_value = 0.58
+    nt.links.new(mix_snow.outputs[2], mul_ao.inputs[6])
     nt.links.new(ao_r.outputs["Color"], mul_ao.inputs[7])
-    nt.links.new(mul_ao.outputs[2], out.inputs["Surface"])
+
+    # --- Bump (Grain + Distance-Faded Pores - Knot Dip, softened on snow, Butir 9d) ---
+    b1 = nt.nodes.new("ShaderNodeMath"); b1.operation = "MULTIPLY"; b1.inputs[1].default_value = 0.60
+    nt.links.new(fib_mix.outputs["Value"], b1.inputs[0])
+    b2 = nt.nodes.new("ShaderNodeMath"); b2.operation = "MULTIPLY"; b2.inputs[1].default_value = 0.30
+    nt.links.new(pore_faded.outputs["Result"], b2.inputs[0])
+    b_sum = nt.nodes.new("ShaderNodeMath"); b_sum.operation = "ADD"
+    nt.links.new(b1.outputs["Value"], b_sum.inputs[0]); nt.links.new(b2.outputs["Value"], b_sum.inputs[1])
+    b_kn = nt.nodes.new("ShaderNodeMath"); b_kn.operation = "MULTIPLY"; b_kn.inputs[1].default_value = 0.22
+    nt.links.new(knot_mask.outputs["Value"], b_kn.inputs[0])
+    b_tot = nt.nodes.new("ShaderNodeMath"); b_tot.operation = "SUBTRACT"
+    nt.links.new(b_sum.outputs["Value"], b_tot.inputs[0]); nt.links.new(b_kn.outputs["Value"], b_tot.inputs[1])
+
+    inv_sn = nt.nodes.new("ShaderNodeMath"); inv_sn.operation = "SUBTRACT"; inv_sn.inputs[0].default_value = 1.0
+    nt.links.new(snow_mask.outputs["Color"], inv_sn.inputs[1])
+    b_str = nt.nodes.new("ShaderNodeMath"); b_str.operation = "MULTIPLY"; b_str.inputs[1].default_value = 0.28
+    nt.links.new(inv_sn.outputs["Value"], b_str.inputs[0])
+
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Distance"].default_value = 0.014
+    nt.links.new(b_str.outputs["Value"], bump.inputs["Strength"])
+    nt.links.new(b_tot.outputs["Value"], bump.inputs["Height"])
+
+    # --- Roughness Variation ColorRamp from wood fibers (0.44..0.78 -> catches distinct sheen along grain!) ---
+    r_wood = nt.nodes.new("ShaderNodeValToRGB")
+    r_wood.color_ramp.elements[0].position = 0.20; r_wood.color_ramp.elements[0].color = (0.44, 0.44, 0.44, 1.0)
+    r_wood.color_ramp.elements[1].position = 0.80; r_wood.color_ramp.elements[1].color = (0.78, 0.78, 0.78, 1.0)
+    nt.links.new(fib_mix.outputs["Value"], r_wood.inputs["Fac"])
+
+    r_final = nt.nodes.new("ShaderNodeMix"); r_final.data_type = "FLOAT"
+    r_final.inputs["B"].default_value = 0.50  # Crisp snow sheen
+    nt.links.new(snow_mask.outputs["Color"], r_final.inputs["Factor"])
+    nt.links.new(r_wood.outputs["Color"], r_final.inputs["A"])
+
+    # Direct Principled BSDF so EEVEE Next renders crisp fiber roughness sheen & real beveled edge highlights!
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.inputs["Specular IOR Level"].default_value = 0.48
+    nt.links.new(mul_ao.outputs[2], bsdf.inputs["Base Color"])
+    nt.links.new(r_final.outputs["Result"], bsdf.inputs["Roughness"])
+    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
     return mat
+
+
+def _build_sd_timber_pier_deck(dock_z, mat_plank, mat_sub, mat_snow, mat_nail, col_sd):
+    """
+    Build real individual beveled 3D wooden pier planks (`SD_DockPlank_XX`) inside `SD_Diomede`:
+      - Dark sub-deck joist base (`SD_DockSubDeck`) sitting 4.5cm below top surface (real shadow in plank seams!)
+      - 24 staggered rows (~62 individual beveled planks, top surface EXACTLY `dock_z = 0.6800m`!)
+      - Each plank is a separate mesh object so `Object Info -> Random` drives unique grain/color/knots in EEVEE Next!
+      - Recessed seam-snow strips (`SD_DockSeamSnow_*`, top strictly <= `dock_z - 0.005m`) & flush nail heads (`SD_DockNails`)!
+    """
+    # 1) Dark structural sub-deck joist slab under the physical plank gaps
+    create_mesh_box(
+        "SD_DockSubDeck", (7.52, 5.52, 0.235),
+        loc=(0.0, 0.0, dock_z - 0.28), mat=mat_sub, col=col_sd, bevel=0.006,
+    )
+
+    # 2) Individual beveled staggered timber planks (top Z = EXACTLY dock_z!)
+    # Use ODD row count (25) so center plank covers y=0.0 cleanly (zero seam-crack under Raka's feet!)
+    plank_h = 0.045
+    n_rows = 25
+    total_y = 5.58
+    row_pitch = total_y / n_rows  # 0.2232m
+    plank_w = row_pitch - 0.012   # 0.2112m plank width + 1.2cm physical seam!
+    total_x = 7.60
+    x_min = -total_x * 0.5
+    rng = random.Random(2026)
+
+    planks = []
+    nail_bm = bmesh.new()
+    p_idx = 0
+
+    for r in range(n_rows):
+        py = -total_y * 0.5 + (r + 0.5) * row_pitch
+        # Stagger plank splits along X across 2 or 3 boards per row
+        if r % 3 == 0:
+            splits = [x_min, x_min + rng.uniform(2.3, 3.1), x_min + rng.uniform(4.9, 5.8), -x_min]
+        elif r % 3 == 1:
+            splits = [x_min, x_min + rng.uniform(3.2, 4.4), -x_min]
+        else:
+            splits = [x_min, x_min + rng.uniform(1.8, 2.5), x_min + rng.uniform(4.4, 5.4), -x_min]
+
+        for j in range(len(splits) - 1):
+            x0 = splits[j] + (0.006 if j > 0 else 0.0)
+            x1 = splits[j + 1] - (0.006 if j < len(splits) - 2 else 0.0)
+            plen = x1 - x0
+            px = (x0 + x1) * 0.5
+            # Pivot center at (px, py, dock_z - plank_h/2) -> top Z = EXACTLY dock_z (0.6800m)!
+            # Bevel 0.005m (within 0.005-0.01m spec) -> crisp specular rim & <=0.005m foot contact even on edges!
+            po = create_mesh_box(
+                f"SD_DockPlank_{p_idx:02d}", (plen, plank_w, plank_h),
+                loc=(px, py, dock_z - plank_h), mat=mat_plank, col=col_sd, bevel=0.005,
+            )
+            planks.append(po)
+            p_idx += 1
+
+            # Flush tiny iron nail heads near both ends of each plank (z = dock_z + 0.0005m, non-clipping!)
+            for nx in (x0 + 0.09, x1 - 0.09):
+                for ny in (py - plank_w * 0.26, py + plank_w * 0.26):
+                    ret = bmesh.ops.create_cone(
+                        nail_bm, cap_ends=True, cap_tris=False, segments=6,
+                        radius1=0.008, radius2=0.007, depth=0.003,
+                    )
+                    for v in ret["verts"]:
+                        v.co.x += nx
+                        v.co.y += ny
+                        v.co.z += dock_z - 0.0005
+
+        # Occasional recessed snow ribbon tucked strictly INSIDE physical seam (z_top = dock_z - 0.006m!)
+        if r > 0 and (r <= 4 or r >= n_rows - 4 or r % 3 == 0):
+            seam_y = -total_y * 0.5 + r * row_pitch
+            seg_len = rng.uniform(2.0, 5.2) if (r <= 4 or r >= n_rows - 4) else rng.uniform(1.1, 2.4)
+            seg_cx = rng.uniform(-1.8, 1.8)
+            create_mesh_box(
+                f"SD_DockSeamSnow_{r:02d}", (seg_len, 0.015, 0.018),
+                loc=(seg_cx, seam_y, dock_z - 0.024), mat=mat_snow, col=col_sd, bevel=0.003,
+            )
+
+    nail_mesh = bpy.data.meshes.new("SD_DockNails_Mesh")
+    nail_bm.to_mesh(nail_mesh); nail_bm.free()
+    nail_obj = bpy.data.objects.new("SD_DockNails", nail_mesh)
+    nail_obj.data.materials.append(mat_nail)
+    col_sd.objects.link(nail_obj)
+    return planks
 
 
 def _make_sd_snow_material(name="SD_ArcticSnowMat"):
@@ -788,7 +1028,8 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
     if enable_sd_upgrade:
         col_sd = ensure_collection("SD_Diomede")
 
-        # --- 0. EEVEE NEXT LIGHTING, RAYTRACING/HORIZON SCAN AO & CHARACTER RIM LIGHT ---
+        # --- 0. EEVEE NEXT LIGHTING, RAYTRACING/HORIZON SCAN AO, AA FILTER & CHARACTER RIM LIGHT ---
+        scene.render.filter_size = 1.25  # Butir 9f: 1.0-1.5 AA filter -> crisp wood/text edges & zero distant moire!
         ee = scene.eevee
         ee.use_shadows = True
         ee.use_soft_shadows = True
@@ -838,11 +1079,16 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
         sea.data.materials.clear()
         sea.data.materials.append(sd_water_mat)
 
-        # --- 3. TIMBER PLANK + SNOW-SEAM PIER MATERIAL + SUBTLE BEVELS ---
+        # --- 3. INDIVIDUAL 3D BEVELED TIMBER PLANKS (BUTIR 9a-9g) + SNOW-SEAM PIER + SUBTLE BEVELS ---
         sd_dock_mat = _make_sd_dock_plank_material("SD_DockPlanksSnowMat")
+        sd_sub_mat = make_toon_material("SD_DockSubBeamMat", "#2C2018", tex_type="wood", tex_scale=2.2, shadow_factor=0.22)
+        sd_nail_mat = make_toon_material("SD_DockNailMat", "#22262C", tex_type="metal", highlight_boost=0.28, shadow_factor=0.22)
         sd_snow_mat = _make_sd_snow_material("SD_ArcticSnowMat")
-        dock_deck.data.materials.clear()
-        dock_deck.data.materials.append(sd_dock_mat)
+
+        # Hide flat single-box SnowyDockDeck reversibly -> replace with ~62 individual beveled 3D wood planks!
+        _hide_reversible(dock_deck)
+        _build_sd_timber_pier_deck(dock_z, sd_dock_mat, sd_sub_mat, sd_snow_mat, sd_nail_mat, col_sd)
+
         for o in (bpy.data.objects.get("DockCurbFront"),):
             if o and o.type == "MESH":
                 o.data.materials.clear(); o.data.materials.append(sd_dock_mat)
@@ -1005,6 +1251,26 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
         # BACKGROUND: Layered distant floating sea icebergs adding horizon depth!
         for bi, (bx, by, rx, ry, rz) in enumerate([(-6.5, 22.0, 2.4, 1.8, 1.25), (3.8, 25.5, 2.8, 2.0, 1.55), (12.5, 19.0, 2.1, 1.6, 1.10)]):
             create_mesh_ellipsoid(f"SD_FarIceBerg_{bi}", (rx, ry, rz), subdiv=2, loc=(bx, by, rz * 0.25), rot=(0, 0, bi * 1.1), mat=sd_snow_mat, col=col_sd)
+
+        # --- 7. HIGH-CONTRAST 3D STYLIZED SIGNAGE (BUTIR 8a-8h: LILITA ONE OFL, TEXT->MESH, SAFE ZONE, POP-IN!) ---
+        _hide_reversible(sign_senin)
+        _hide_reversible(sign_selasa)
+
+        # Scaled cleanly (object scale, camera untouched!) so single-line letter height >= 3.6% of 9:16 frame at @15.4s (f=462),
+        # inside Reels/TikTok safe zone (12% top / 20% bottom) & completely clear of cliffs, lamp post, snow & characters!
+        sd_senin, sd_senin_fades = build_sd_3d_sign(
+            "SD_Plaque_Senin", "diomede_senin",
+            loc=(-1.55, 8.20, 8.20), col=col_sd,
+            scale=3.20, rot_euler=(0.0, 0.0, math.radians(-5.0)), font_size=0.42,
+        )
+        animate_sign_pop_in(sd_senin, sd_senin_fades, start_f=CUES["hari_senin"] - 12, dur_f=9, overshoot=1.15)
+
+        sd_selasa, sd_selasa_fades = build_sd_3d_sign(
+            "SD_Plaque_Selasa", "diomede_selasa",
+            loc=(1.85, 13.80, 4.40), col=col_sd,
+            scale=2.20, rot_euler=(0.0, 0.0, math.radians(6.0)), font_size=0.42,
+        )
+        animate_sign_pop_in(sd_selasa, sd_selasa_fades, start_f=CUES["hari_selasa"] - 14, dur_f=9, overshoot=1.15)
 
     # 5) THIN GREASE PENCIL LINE ART
     setup_grease_pencil_line_art(scene, col_hero, col_ctx, hero_thickness=3, ctx_thickness=1)

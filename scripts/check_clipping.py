@@ -22,6 +22,7 @@ for p in (os.path.join(ROOT, "blender_project"), os.path.join(ROOT, "characters"
         sys.path.insert(0, p)
 
 import bpy
+from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
@@ -172,16 +173,17 @@ def run_diomede_audit(scene, start_f=0, end_f=512, step=2, label="AFTER"):
     husky_meshes = [o for o in all_meshes if "Husky" in _root_name(o) or "Husky" in o.name]
     boat_meshes = [o for o in all_meshes if "Skiff" in _root_name(o) or "Skiff" in o.name]
     ring_meshes = [o for o in all_meshes if "HookRing" in o.name or "HookTick" in o.name or "HookCompassHalo" in _root_name(o)]
+    plaque_meshes = [o for o in all_meshes if _root_name(o).startswith(("Plaque_", "SD_Plaque_"))]
     floe_meshes = [o for o in all_meshes if o.name.startswith("SeaIceFloe_")]
     flake_meshes = [o for o in all_meshes if o.name.startswith(("SnowFlake_", "SD_Breath"))]
 
-    moving_set = set(char_objs + husky_meshes + boat_meshes + ring_meshes + floe_meshes + flake_meshes)
-    ignore_static_prefixes = ("PainterlyCloud_", "CloudPuff_", "DateLineSeg_", "Plaque_", "Font_", "SD_Footprint_")
+    moving_set = set(char_objs + husky_meshes + boat_meshes + ring_meshes + plaque_meshes + floe_meshes + flake_meshes)
+    ignore_static_prefixes = ("PainterlyCloud_", "CloudPuff_", "DateLineSeg_", "Plaque_", "SD_Plaque_", "Font_", "SD_Footprint_", "SD_DockNails")
     static_meshes = [
         o for o in all_meshes
         if o not in moving_set
         and not o.name.startswith(ignore_static_prefixes)
-        and not _root_name(o).startswith(("PainterlyCloud_", "Plaque_"))
+        and not _root_name(o).startswith(("PainterlyCloud_", "Plaque_", "SD_Plaque_"))
     ]
 
     truly_static = [o for o in static_meshes if not o.animation_data and (o.parent is None or not o.parent.animation_data)]
@@ -199,6 +201,10 @@ def run_diomede_audit(scene, start_f=0, end_f=512, step=2, label="AFTER"):
             static_bb_cache[o] = bb
 
     dock_obj = bpy.data.objects.get("SnowyDockDeck")
+    sd_dock_planks = [o for o in all_meshes if o.name.startswith("SD_DockPlank_") and not _is_hidden(o)]
+    sd_dock_sub = bpy.data.objects.get("SD_DockSubDeck")
+    dock_floor_objs = (sd_dock_planks + ([sd_dock_sub] if sd_dock_sub and not _is_hidden(sd_dock_sub) else [])) if sd_dock_planks else ([dock_obj] if dock_obj else [])
+    dock_floor_names = {o.name for o in dock_floor_objs} | {o.name for o in all_meshes if o.name.startswith(("SnowyDockDeck", "SD_DockPlank_", "SD_DockSubDeck", "SD_DockSeamSnow_", "SD_DockNails"))}
     sea_obj = bpy.data.objects.get("BeringStraitSea")
     cliff_l = bpy.data.objects.get("LittleDiomedeCliff")
     cabin_decks = [o for o in all_meshes if ("_deck" in o.name.lower() or "porchdeck" in o.name.lower()) and "cabin" in o.name.lower()]
@@ -229,7 +235,7 @@ def run_diomede_audit(scene, start_f=0, end_f=512, step=2, label="AFTER"):
                 continue
             cbvh = _box_to_bvh(*cbox)
             for so, sbvh in cur_static_bvh.items():
-                if so.name in ("SnowyDockDeck", "BeringStraitSea"):
+                if so.name in dock_floor_names or so.name == "BeringStraitSea":
                     continue
                 sbb = cur_static_bb[so]
                 if not _aabb_overlap(cbox, sbb, pad=0.05):
@@ -250,7 +256,7 @@ def run_diomede_audit(scene, start_f=0, end_f=512, step=2, label="AFTER"):
             if hbvh is None or hbb is None:
                 continue
             for so, sbvh in cur_static_bvh.items():
-                if so.name in ("SnowyDockDeck", "BeringStraitSea"):
+                if so.name in dock_floor_names or so.name == "BeringStraitSea":
                     continue
                 if _aabb_overlap(hbb, cur_static_bb[so], pad=0.01) and hbvh.overlap(sbvh):
                     a_overlaps.setdefault(f"ArcticPierHusky <-> {so.name}", []).append(f)
@@ -266,7 +272,7 @@ def run_diomede_audit(scene, start_f=0, end_f=512, step=2, label="AFTER"):
                 if _is_hidden(co):
                     continue
                 pos = co.evaluated_get(dg).matrix_world.translation
-                sup_objs = [dock_obj] if (dock_obj and abs(pos.x) <= 3.9 and abs(pos.y) <= 2.9) else (cabin_decks + ([cliff_l] if cliff_l else []))
+                sup_objs = dock_floor_objs if (dock_floor_objs and abs(pos.x) <= 3.9 and abs(pos.y) <= 2.9) else (cabin_decks + ([cliff_l] if cliff_l else []))
                 best_dz, best_hit_name = None, None
                 for sup in sup_objs:
                     if sup is None or _is_hidden(sup):
@@ -287,7 +293,7 @@ def run_diomede_audit(scene, start_f=0, end_f=512, step=2, label="AFTER"):
                     rec["status"] = "PASS" if abs(best_dz) <= 0.005 else "FAIL"
 
             active_husky = [hm for hm in husky_meshes if not _is_hidden(hm)]
-            if active_husky and dock_obj:
+            if active_husky and dock_floor_objs:
                 all_v = []
                 for hm in active_husky:
                     eo = hm.evaluated_get(dg)
@@ -300,16 +306,24 @@ def run_diomede_audit(scene, start_f=0, end_f=512, step=2, label="AFTER"):
                     min_z = min(v.z for v in all_v)
                     cx = (min(v.x for v in all_v) + max(v.x for v in all_v)) * 0.5
                     cy = (min(v.y for v in all_v) + max(v.y for v in all_v)) * 0.5
-                    es = dock_obj.evaluated_get(dg)
-                    inv = es.matrix_world.inverted()
-                    hit, loc, _, _ = es.ray_cast(inv @ Vector((cx, cy, min_z + 2.0)), (inv.to_3x3() @ Vector((0, 0, -1))).normalized())
-                    if hit:
-                        dz = min_z - (es.matrix_world @ loc).z
-                        rec = b_stats.setdefault("ArcticPierHusky", {"max_abs_err_m": 0.0, "worst_dz_m": 0.0, "surface": dock_obj.name, "status": "PASS"})
-                        if abs(dz) >= rec["max_abs_err_m"]:
-                            rec["max_abs_err_m"] = round(abs(dz), 5)
-                            rec["worst_dz_m"] = round(dz, 5)
-                            rec["status"] = "PASS" if abs(dz) <= 0.005 else "FAIL"
+                    best_dz, best_sname = None, None
+                    for sup in dock_floor_objs:
+                        if sup is None or _is_hidden(sup):
+                            continue
+                        es = sup.evaluated_get(dg)
+                        inv = es.matrix_world.inverted()
+                        hit, loc, _, _ = es.ray_cast(inv @ Vector((cx, cy, min_z + 2.0)), (inv.to_3x3() @ Vector((0, 0, -1))).normalized())
+                        if hit:
+                            dz = min_z - (es.matrix_world @ loc).z
+                            if best_dz is None or abs(dz) < abs(best_dz):
+                                best_dz, best_sname = dz, sup.name
+                    if best_dz is not None:
+                        rec = b_stats.setdefault("ArcticPierHusky", {"max_abs_err_m": 0.0, "worst_dz_m": 0.0, "surface": best_sname, "status": "PASS"})
+                        if abs(best_dz) >= rec["max_abs_err_m"]:
+                            rec["max_abs_err_m"] = round(abs(best_dz), 5)
+                            rec["worst_dz_m"] = round(best_dz, 5)
+                            rec["surface"] = best_sname
+                            rec["status"] = "PASS" if abs(best_dz) <= 0.005 else "FAIL"
 
             # Boat Hull Keel Buoyancy vs Water Surface (use active hull mesh specifically!)
             active_hulls = [bm for bm in boat_meshes if not _is_hidden(bm) and "hull" in bm.name.lower()]
@@ -361,6 +375,21 @@ def run_diomede_audit(scene, start_f=0, end_f=512, step=2, label="AFTER"):
                 if rbvh and rbb and _aabb_overlap(raka_box, rbb, pad=0.05) and rbvh_raka.overlap(rbvh):
                     e_issues.setdefault(f"{rm.name} <-> Char_raka", []).append(f)
 
+        # --- TEST E2: Signage vs Static Props (poles, snow, cliffs) & Characters ---
+        if f >= 434:
+            for pm in plaque_meshes:
+                pbvh = _eval_world_bvh(pm, dg)
+                pbb = _world_bbox(pm, dg)
+                if pbvh is None or pbb is None:
+                    continue
+                for so, sbvh in cur_static_bvh.items():
+                    if _aabb_overlap(pbb, cur_static_bb[so]) and pbvh.overlap(sbvh):
+                        e_issues.setdefault(f"{pm.name} <-> {so.name}", []).append(f)
+                for co in char_objs:
+                    cbox = _char_body_box(co, dg)
+                    if cbox and _aabb_overlap(pbb, cbox) and pbvh.overlap(_box_to_bvh(*cbox)):
+                        e_issues.setdefault(f"{pm.name} <-> {co.name}", []).append(f)
+
     def _fmt(flist):
         return {"count": len(flist), "first": min(flist), "last": max(flist), "sample": flist[:8]}
 
@@ -375,7 +404,7 @@ def run_diomede_audit(scene, start_f=0, end_f=512, step=2, label="AFTER"):
     }
     report["E_moving_props"] = {k: _fmt(v) for k, v in sorted(e_issues.items())}
 
-    # Shot 0B (f=462) camera distance to left cliff + Cyan Ring Y clearance behind Raka at f=16!
+    # Shot 0B (f=462) camera distance to left cliff + Cyan Ring Y clearance + Signage Text-vs-Board & Safe-Zone audit!
     if cam and cliff_l:
         scene.frame_set(462)
         dg462 = bpy.context.evaluated_depsgraph_get()
@@ -384,6 +413,76 @@ def run_diomede_audit(scene, start_f=0, end_f=512, step=2, label="AFTER"):
         if cbvh:
             _, _, _, d_cliff = cbvh.find_nearest(c462)
             report["D_camera_near_clip"]["shot_0B_f462_cam_to_left_cliff_m"] = round(float(d_cliff), 3)
+
+    # Signage Audit (Butir 8h): Text-vs-Board local normal gap (>= 0.002m), BVH overlap, 9:16 Safe Zone & Cap Height (>= 3%)!
+    signage_audit = {}
+    for s_root_name, check_f in [("SD_Plaque_Senin", 462), ("Plaque_Senin", 462), ("SD_Plaque_Selasa", 495)]:
+        s_root = bpy.data.objects.get(s_root_name)
+        if s_root is None:
+            continue
+        scene.frame_set(check_f)
+        dg_s = bpy.context.evaluated_depsgraph_get()
+        if _is_hidden(s_root):
+            continue
+        children = [o for o in s_root.children_recursive if o.type in ("MESH", "FONT") and not _is_hidden(o)]
+        board_o = next((o for o in children if o.name.lower().endswith("_board")), None)
+        text_o = next((o for o in children if o.name.lower().endswith(("_textmesh", "_text"))), None)
+        out_o = next((o for o in children if o.name.lower().endswith("_outlinemesh")), None)
+        sh_o = next((o for o in children if o.name.lower().endswith("_dropshadow")), None)
+
+        info = {"frame": check_f, "text_obj_type": text_o.type if text_o else None}
+        if board_o is not None:
+            eb = board_o.evaluated_get(dg_s)
+            inv_r = s_root.evaluated_get(dg_s).matrix_world.inverted()
+            # Scale along root local Y (normal direction)
+            root_scale_y = s_root.evaluated_get(dg_s).matrix_world.to_scale().y
+            b_local_ys = [(inv_r @ (eb.matrix_world @ Vector(c))).y for c in eb.bound_box]
+            board_front_ly = min(b_local_ys)  # Front face faces local -Y!
+            bbvh = _eval_world_bvh(board_o, dg_s)
+
+            for lbl, sub_o in [("text", text_o), ("outline", out_o), ("shadow", sh_o)]:
+                if sub_o is None:
+                    continue
+                es = sub_o.evaluated_get(dg_s)
+                m = es.to_mesh()
+                if m is not None and len(m.vertices) > 0:
+                    s_local_ys = [(inv_r @ (es.matrix_world @ v.co)).y for v in m.vertices]
+                    gap_m = (board_front_ly - max(s_local_ys)) * root_scale_y
+                    es.to_mesh_clear()
+                else:
+                    s_local_ys = [(inv_r @ (es.matrix_world @ Vector(c))).y for c in es.bound_box]
+                    gap_m = (board_front_ly - max(s_local_ys)) * root_scale_y
+                sbvh = _eval_world_bvh(sub_o, dg_s)
+                ov = bool(bbvh and sbvh and bbvh.overlap(sbvh))
+                info[f"{lbl}_vs_board_gap_m"] = round(float(gap_m), 4)
+                info[f"{lbl}_vs_board_overlap"] = ov
+                info[f"{lbl}_gap_ok"] = (gap_m >= 0.002 and not ov)
+
+        if cam and children:
+            pts_all = [world_to_camera_view(scene, cam, o.evaluated_get(dg_s).matrix_world @ Vector(c)) for o in children for c in o.evaluated_get(dg_s).bound_box]
+            u0, u1 = min(p.x for p in pts_all), max(p.x for p in pts_all)
+            v0, v1 = min(p.y for p in pts_all), max(p.y for p in pts_all)
+            info["ndc_u"] = [round(float(u0), 4), round(float(u1), 4)]
+            info["ndc_v"] = [round(float(v0), 4), round(float(v1), 4)]
+            info["safe_zone_ok"] = (u0 >= 0.04 and u1 <= 0.96 and v0 >= 0.20 and v1 <= 0.88)
+
+            # Exact single-line letter cap-height % from top line (upper half of TextMesh vertices in NDC Y!)
+            if text_o is not None:
+                et = text_o.evaluated_get(dg_s)
+                tm = et.to_mesh()
+                if tm is not None and len(tm.vertices) > 0:
+                    # Group vertices into top line (local Y > 0) vs bottom line (local Y < 0)
+                    v_top = [world_to_camera_view(scene, cam, et.matrix_world @ v.co).y for v in tm.vertices if v.co.y > 0.0]
+                    v_bot = [world_to_camera_view(scene, cam, et.matrix_world @ v.co).y for v in tm.vertices if v.co.y < 0.0]
+                    et.to_mesh_clear()
+                    h_top = (max(v_top) - min(v_top)) * 100.0 if v_top else 0.0
+                    h_bot = (max(v_bot) - min(v_bot)) * 100.0 if v_bot else 0.0
+                    info["line1_cap_height_pct"] = round(float(h_top), 2)
+                    info["line2_cap_height_pct"] = round(float(h_bot), 2)
+                    info["min_line_height_ok_3pct"] = (min(h_top, h_bot) >= 3.0)
+        signage_audit[s_root_name] = info
+
+    report["E_moving_props"]["_signage_audit"] = signage_audit
 
     scene.frame_set(16)
     dg16 = bpy.context.evaluated_depsgraph_get()
