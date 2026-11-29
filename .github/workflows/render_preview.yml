@@ -96,7 +96,8 @@ jobs:
             build/keyframes/*.json
 
   # ---------------------------------------------------------------------------
-  # 2. Parallel 5-Scene Render Matrix (Runs ONLY on manual workflow_dispatch after 8-frame PNG sign-off!)
+  # 2. Parallel 30-Runner Sharded Render Matrix (~70 frames/runner across 5 scenes!)
+  #    7 (Diomede) + 5 (Coober) + 5 (Thimphu) + 5 (Giethoorn) + 8 (Nara) = 30 runners!
   # ---------------------------------------------------------------------------
   render_scenes:
     if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.render_mode != 'keyframes_only' }}
@@ -104,12 +105,37 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scene:
-          - scene_01_diomede
-          - scene_02_coober
-          - scene_03_thimphu
-          - scene_04_giethoorn
-          - scene_05_nara
+        include:
+          - { scene: scene_01_diomede,   shard: 0, total: 7 }
+          - { scene: scene_01_diomede,   shard: 1, total: 7 }
+          - { scene: scene_01_diomede,   shard: 2, total: 7 }
+          - { scene: scene_01_diomede,   shard: 3, total: 7 }
+          - { scene: scene_01_diomede,   shard: 4, total: 7 }
+          - { scene: scene_01_diomede,   shard: 5, total: 7 }
+          - { scene: scene_01_diomede,   shard: 6, total: 7 }
+          - { scene: scene_02_coober,    shard: 0, total: 5 }
+          - { scene: scene_02_coober,    shard: 1, total: 5 }
+          - { scene: scene_02_coober,    shard: 2, total: 5 }
+          - { scene: scene_02_coober,    shard: 3, total: 5 }
+          - { scene: scene_02_coober,    shard: 4, total: 5 }
+          - { scene: scene_03_thimphu,   shard: 0, total: 5 }
+          - { scene: scene_03_thimphu,   shard: 1, total: 5 }
+          - { scene: scene_03_thimphu,   shard: 2, total: 5 }
+          - { scene: scene_03_thimphu,   shard: 3, total: 5 }
+          - { scene: scene_03_thimphu,   shard: 4, total: 5 }
+          - { scene: scene_04_giethoorn, shard: 0, total: 5 }
+          - { scene: scene_04_giethoorn, shard: 1, total: 5 }
+          - { scene: scene_04_giethoorn, shard: 2, total: 5 }
+          - { scene: scene_04_giethoorn, shard: 3, total: 5 }
+          - { scene: scene_04_giethoorn, shard: 4, total: 5 }
+          - { scene: scene_05_nara,      shard: 0, total: 8 }
+          - { scene: scene_05_nara,      shard: 1, total: 8 }
+          - { scene: scene_05_nara,      shard: 2, total: 8 }
+          - { scene: scene_05_nara,      shard: 3, total: 8 }
+          - { scene: scene_05_nara,      shard: 4, total: 8 }
+          - { scene: scene_05_nara,      shard: 5, total: 8 }
+          - { scene: scene_05_nara,      shard: 6, total: 8 }
+          - { scene: scene_05_nara,      shard: 7, total: 8 }
     steps:
       - uses: actions/checkout@v4
 
@@ -166,7 +192,7 @@ jobs:
           tar -xf /tmp/blender.tar.xz --strip-components=1 -C ~/blender-4.2
           rm -f /tmp/blender.tar.xz
 
-      - name: Render ${{ matrix.scene }} (EEVEE Next + 2.5D Hybrid Characters)
+      - name: Render ${{ matrix.scene }} [shard ${{ matrix.shard }}/${{ matrix.total }}] (EEVEE Next + 2.5D Hybrid)
         env:
           LIBGL_ALWAYS_SOFTWARE: "true"
           GALLIUM_DRIVER: "llvmpipe"
@@ -175,18 +201,20 @@ jobs:
           SYSTEM_PYTHON: "/usr/bin/python3"
         run: |
           xvfb-run --auto-servernum --server-args="-screen 0 1280x1280x24 +extension GLX +render -noreset" \
-            ~/blender-4.2/blender -b --python blender_project/render_pipeline.py -- \
+            ~/blender-4.2/blender -b --python-exit-code 1 --python blender_project/render_pipeline.py -- \
             --mode scene \
             --scene ${{ matrix.scene }} \
             --width ${{ steps.preset.outputs.width }} \
             --height ${{ steps.preset.outputs.height }} \
             --samples ${{ steps.preset.outputs.samples }} \
-            --step ${{ steps.preset.outputs.step }}
+            --step ${{ steps.preset.outputs.step }} \
+            --shard-index ${{ matrix.shard }} \
+            --num-shards ${{ matrix.total }}
 
-      - name: Upload ${{ matrix.scene }} Frames
+      - name: Upload ${{ matrix.scene }} Shard ${{ matrix.shard }} Frames
         uses: actions/upload-artifact@v4
         with:
-          name: frames-${{ matrix.scene }}
+          name: frames-${{ matrix.scene }}-s${{ matrix.shard }}
           path: build/frames/${{ matrix.scene }}/frame_*.png
           retention-days: 7
 
@@ -209,12 +237,17 @@ jobs:
           pattern: frames-scene_*
           path: build/frames
 
-      - name: Normalize Downloaded Folder Paths & Assemble Final Preview MP4
+      - name: Merge 30 Sharded Frame Sets & Assemble Final Preview MP4
         run: |
           for s in scene_01_diomede scene_02_coober scene_03_thimphu scene_04_giethoorn scene_05_nara; do
-            if [ -d "build/frames/frames-$s" ]; then
-              mv "build/frames/frames-$s" "build/frames/$s"
-            fi
+            mkdir -p "build/frames/$s"
+            for d in build/frames/frames-"$s"-s* build/frames/frames-"$s"; do
+              if [ -d "$d" ]; then
+                mv "$d"/frame_*.png "build/frames/$s/" 2>/dev/null || true
+                rmdir "$d" 2>/dev/null || true
+              fi
+            done
+            echo "Merged $s: $(ls build/frames/$s/frame_*.png | wc -l) frames"
           done
           MODE="${{ github.event.inputs.render_mode || 'preview_fast' }}"
           STEP=2

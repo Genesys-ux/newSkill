@@ -76,15 +76,30 @@ def render_keyframes(width=540, height=960, samples=8, scenes_filter=None):
             print(f"[Keyframe] Saved {out_png}", flush=True)
 
 
-def render_full_scene(sname: str, width=540, height=960, samples=8, step=1, save_blend=False):
+def render_full_scene(sname: str, width=540, height=960, samples=8, step=1, save_blend=False, shard_index=0, num_shards=1):
     mod = SCENE_MODULES[sname]
     sf = SCENES[sname]["start"]
     ef = SCENES[sname]["end"]
-    frames = list(range(sf, ef, step))
-    if frames[-1] != ef - 1:
-        frames.append(ef - 1)
+    all_frames = list(range(sf, ef, step))
+    if all_frames[-1] != ef - 1:
+        all_frames.append(ef - 1)
 
-    print(f"\n=== Building {sname}: {len(frames)} frames ({sf}..{ef-1}, step={step}) @ {width}x{height} ===", flush=True)
+    num_shards = max(1, int(num_shards))
+    shard_index = max(0, min(num_shards - 1, int(shard_index)))
+    n_total = len(all_frames)
+    i0 = (n_total * shard_index) // num_shards
+    i1 = (n_total * (shard_index + 1)) // num_shards
+    shard_pairs = [(idx, all_frames[idx]) for idx in range(i0, i1)]
+    if not shard_pairs:
+        print(f"[{sname}] Shard {shard_index}/{num_shards} has 0 frames, skipping.", flush=True)
+        return
+    frames = [f for _, f in shard_pairs]
+
+    print(
+        f"\n=== Building {sname} [shard {shard_index + 1}/{num_shards}]: "
+        f"{len(frames)}/{n_total} frames (idx {i0}..{i1 - 1}, scene {frames[0]}..{frames[-1]}, step={step}) @ {width}x{height} ===",
+        flush=True,
+    )
     scene, char_map = mod.build_scene(
         width=width, height=height, samples=samples,
         frames_for_sprites=frames, single_frame_override=frames[0],
@@ -98,14 +113,14 @@ def render_full_scene(sname: str, width=540, height=960, samples=8, step=1, save
 
     out_dir = os.path.join(ROOT, "build", "frames", sname)
     os.makedirs(out_dir, exist_ok=True)
-    for idx, f in enumerate(frames):
+    for local_i, (idx, f) in enumerate(shard_pairs):
         scene.frame_set(f)
         _swap_character_textures(char_map, f)
         out_png = os.path.join(out_dir, f"frame_{idx:05d}.png")
         scene.render.filepath = out_png
         bpy.ops.render.render(write_still=True)
-        if idx % 20 == 0 or idx == len(frames) - 1:
-            print(f"[{sname}] Rendered {idx + 1}/{len(frames)} (scene frame {f})", flush=True)
+        if local_i % 15 == 0 or local_i == len(shard_pairs) - 1:
+            print(f"[{sname} s{shard_index}/{num_shards}] Rendered {local_i + 1}/{len(shard_pairs)} (idx {idx}, frame {f})", flush=True)
 
 
 def verify_all_builds(width=540, height=960, samples=8, save_blend=False):
@@ -159,6 +174,8 @@ def main():
     parser.add_argument("--height", type=int, default=960)
     parser.add_argument("--samples", type=int, default=8)
     parser.add_argument("--step", type=int, default=1)
+    parser.add_argument("--shard-index", type=int, default=0)
+    parser.add_argument("--num-shards", type=int, default=1)
     parser.add_argument("--save-blend", action="store_true")
     args = parser.parse_args(argv)
 
@@ -173,6 +190,7 @@ def main():
         render_full_scene(
             args.scene, width=args.width, height=args.height,
             samples=args.samples, step=args.step, save_blend=args.save_blend,
+            shard_index=args.shard_index, num_shards=args.num_shards,
         )
 
 
