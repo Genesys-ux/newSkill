@@ -1319,10 +1319,16 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
             create_mesh_cylinder(f"SD_RoadSignArrow_{si}", 0.17, 0.06, segments=12, loc=(sx, sy, 2.38), rot=(math.radians(90), 0, rz), mat=sd_sign_white, col=col_sd, pivot_bottom=False)
             create_mesh_cylinder(f"SD_RoadSignCore_{si}", 0.10, 0.07, segments=12, loc=(sx, sy, 2.38), rot=(math.radians(90), 0, rz), mat=sd_sign_blue, col=col_sd, pivot_bottom=False)
 
-        # Real GLB Stop/Bus signs grounded cleanly on outer sidewalk (clear of camera & fences!)
-        for gsi, (gkey, gdeg) in enumerate([("stop_sign", 154.0), ("bus_stop_sign", 356.0)]):
+        # Crisp beveled Bhutanese Yield & Pedestrian-Crossing Warning Signs on outer sidewalk (zero untracked GLB deps!)
+        sd_sign_red = make_toon_material("SD_SignWarnRedMat", "#C82824", tex_type="painted", roughness=0.42)
+        for wsi, gdeg in enumerate((154.0, 356.0)):
             ga = math.radians(gdeg)
-            import_asset(gkey, loc=(math.cos(ga) * 9.10, math.sin(ga) * 9.10, 0.22), rot_z=ga + math.pi * 0.5, target_height_m=2.35, col=col_sd, apply_cel_shade=True, name=f"SD_GLBSign_{gsi}")
+            wx, wy = math.cos(ga) * 9.10, math.sin(ga) * 9.10
+            wrz = ga + math.pi * 0.5
+            create_mesh_cylinder(f"SD_WarnSignPost_{wsi}", 0.036, 2.35, segments=8, loc=(wx, wy, 0.22), mat=sd_iron_mat, col=col_sd)
+            create_mesh_cylinder(f"SD_WarnSignBase_{wsi}", 0.11, 0.10, segments=8, loc=(wx, wy, 0.22), mat=sd_stone_granite, col=col_sd)
+            create_mesh_cylinder(f"SD_WarnSignBorder_{wsi}", 0.36, 0.038, segments=3, loc=(wx, wy, 2.38), rot=(math.radians(90), math.radians(30), wrz), mat=sd_sign_red, col=col_sd, pivot_bottom=False)
+            create_mesh_cylinder(f"SD_WarnSignInner_{wsi}", 0.25, 0.048, segments=3, loc=(wx, wy, 2.38), rot=(math.radians(90), math.radians(30), wrz), mat=sd_sign_white, col=col_sd, pivot_bottom=False)
 
         # --- 4F. GROUNDED FLOWER PLANTERS & MARIGOLD/RHODODENDRON BOXES (REVERSIBLY REPLACE OVERHANGING LEGACY PLANTERS!) ---
         for old_p in pots:
