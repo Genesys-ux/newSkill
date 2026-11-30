@@ -881,21 +881,18 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
     if enable_sd_upgrade:
         col_sd = ensure_collection("SD_Giethoorn")
 
-        # --- 0. EEVEE NEXT REFLECTION PROBES, SHADOWS & HORIZON SCAN AO ---
+        # --- 0. EEVEE NEXT FAST SHADOWS & GTAO (OPTIMIZED FOR CPU LLVMPIPE — ZERO 10-MIN/FRAME BOTTLENECK!) ---
         scene.render.filter_size = 1.0
         ee = scene.eevee
         ee.use_shadows = True
         ee.use_soft_shadows = True
-        ee.shadow_resolution_scale = 1.0
-        ee.shadow_ray_count = 2
-        ee.shadow_step_count = 6
+        ee.shadow_resolution_scale = 0.75
+        ee.shadow_ray_count = 1
+        ee.shadow_step_count = 4
         ee.use_gtao = True
-        ee.gtao_distance = 1.15
-        ee.gtao_quality = 0.65
-        ee.use_raytracing = True
-        ee.ray_tracing_method = "PROBE"
-        ee.fast_gi_method = "AMBIENT_OCCLUSION_ONLY"
-        ee.fast_gi_distance = 1.35
+        ee.gtao_distance = 1.05
+        ee.gtao_quality = 0.30
+        ee.use_raytracing = False
 
         # --- 1. TUGAS 1: FRESNEL REFLECTIVE + EDGE-TRANSPARENT WATER & SUBMERGED CANAL BED ---
         sd_water_mat = _make_sd_giethoorn_water_material("SD_GiethoornCanalWaterMat")
@@ -1058,9 +1055,9 @@ def build_scene(width=720, height=1280, samples=10, frames_for_sprites=None, sin
             lg = create_mesh_box(f"SD_BridgeLampGlass_{bi}", (0.14, 0.14, 0.20), loc=(bx, by, bz_top + 0.05), mat=sd_bridge_lamp_glow, col=col_sd, bevel=0.018)
             lg.visible_shadow = False
             create_mesh_cylinder(f"SD_BridgeLampCap_{bi}", 0.13, 0.09, segments=6, loc=(bx, by, bz_top + 0.25), mat=sd_iron_dark, col=col_sd, radius_top=0.02)
-            # Soft warm reflection point light
+            # Soft warm reflection point light (use_shadow=False: avoids 24 cube shadow maps/sample on CPU LLVMpipe!)
             bl_d = bpy.data.lights.new(f"SD_BridgeLampLight_{bi}", type="POINT")
-            bl_d.energy = 18.0; bl_d.color = (1.0, 0.80, 0.44); bl_d.shadow_soft_size = 0.12
+            bl_d.energy = 18.0; bl_d.color = (1.0, 0.80, 0.44); bl_d.shadow_soft_size = 0.12; bl_d.use_shadow = False
             bl_o = bpy.data.objects.new(f"SD_BridgeLampLight_{bi}", bl_d)
             bl_o.location = (bx, by, bz_top + 0.16)
             col_sd.objects.link(bl_o)

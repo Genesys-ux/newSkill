@@ -96,8 +96,8 @@ jobs:
             build/keyframes/*.json
 
   # ---------------------------------------------------------------------------
-  # 2. Parallel 30-Runner Sharded Render Matrix (~70 frames/runner across 5 scenes!)
-  #    7 (Diomede) + 5 (Coober) + 5 (Thimphu) + 5 (Giethoorn) + 8 (Nara) = 30 runners!
+  # 2. Parallel 30-Runner Sharded Render Matrix (Giethoorn weighted 8 shards for fast finish!)
+  #    6 (Diomede) + 5 (Coober) + 4 (Thimphu) + 8 (Giethoorn) + 7 (Nara) = 30 runners!
   # ---------------------------------------------------------------------------
   render_scenes:
     if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.render_mode != 'keyframes_only' }}
@@ -106,36 +106,36 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { scene: scene_01_diomede,   shard: 0, total: 7 }
-          - { scene: scene_01_diomede,   shard: 1, total: 7 }
-          - { scene: scene_01_diomede,   shard: 2, total: 7 }
-          - { scene: scene_01_diomede,   shard: 3, total: 7 }
-          - { scene: scene_01_diomede,   shard: 4, total: 7 }
-          - { scene: scene_01_diomede,   shard: 5, total: 7 }
-          - { scene: scene_01_diomede,   shard: 6, total: 7 }
+          - { scene: scene_01_diomede,   shard: 0, total: 6 }
+          - { scene: scene_01_diomede,   shard: 1, total: 6 }
+          - { scene: scene_01_diomede,   shard: 2, total: 6 }
+          - { scene: scene_01_diomede,   shard: 3, total: 6 }
+          - { scene: scene_01_diomede,   shard: 4, total: 6 }
+          - { scene: scene_01_diomede,   shard: 5, total: 6 }
           - { scene: scene_02_coober,    shard: 0, total: 5 }
           - { scene: scene_02_coober,    shard: 1, total: 5 }
           - { scene: scene_02_coober,    shard: 2, total: 5 }
           - { scene: scene_02_coober,    shard: 3, total: 5 }
           - { scene: scene_02_coober,    shard: 4, total: 5 }
-          - { scene: scene_03_thimphu,   shard: 0, total: 5 }
-          - { scene: scene_03_thimphu,   shard: 1, total: 5 }
-          - { scene: scene_03_thimphu,   shard: 2, total: 5 }
-          - { scene: scene_03_thimphu,   shard: 3, total: 5 }
-          - { scene: scene_03_thimphu,   shard: 4, total: 5 }
-          - { scene: scene_04_giethoorn, shard: 0, total: 5 }
-          - { scene: scene_04_giethoorn, shard: 1, total: 5 }
-          - { scene: scene_04_giethoorn, shard: 2, total: 5 }
-          - { scene: scene_04_giethoorn, shard: 3, total: 5 }
-          - { scene: scene_04_giethoorn, shard: 4, total: 5 }
-          - { scene: scene_05_nara,      shard: 0, total: 8 }
-          - { scene: scene_05_nara,      shard: 1, total: 8 }
-          - { scene: scene_05_nara,      shard: 2, total: 8 }
-          - { scene: scene_05_nara,      shard: 3, total: 8 }
-          - { scene: scene_05_nara,      shard: 4, total: 8 }
-          - { scene: scene_05_nara,      shard: 5, total: 8 }
-          - { scene: scene_05_nara,      shard: 6, total: 8 }
-          - { scene: scene_05_nara,      shard: 7, total: 8 }
+          - { scene: scene_03_thimphu,   shard: 0, total: 4 }
+          - { scene: scene_03_thimphu,   shard: 1, total: 4 }
+          - { scene: scene_03_thimphu,   shard: 2, total: 4 }
+          - { scene: scene_03_thimphu,   shard: 3, total: 4 }
+          - { scene: scene_04_giethoorn, shard: 0, total: 8 }
+          - { scene: scene_04_giethoorn, shard: 1, total: 8 }
+          - { scene: scene_04_giethoorn, shard: 2, total: 8 }
+          - { scene: scene_04_giethoorn, shard: 3, total: 8 }
+          - { scene: scene_04_giethoorn, shard: 4, total: 8 }
+          - { scene: scene_04_giethoorn, shard: 5, total: 8 }
+          - { scene: scene_04_giethoorn, shard: 6, total: 8 }
+          - { scene: scene_04_giethoorn, shard: 7, total: 8 }
+          - { scene: scene_05_nara,      shard: 0, total: 7 }
+          - { scene: scene_05_nara,      shard: 1, total: 7 }
+          - { scene: scene_05_nara,      shard: 2, total: 7 }
+          - { scene: scene_05_nara,      shard: 3, total: 7 }
+          - { scene: scene_05_nara,      shard: 4, total: 7 }
+          - { scene: scene_05_nara,      shard: 5, total: 7 }
+          - { scene: scene_05_nara,      shard: 6, total: 7 }
     steps:
       - uses: actions/checkout@v4
 

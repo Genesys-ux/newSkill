@@ -125,7 +125,7 @@ def _make_sd_bark_material(name="SD_AutumnBarkMat", base_hex="#5A3F2B"):
     nt.links.new(s2rgb.outputs["Color"], toon.inputs["Fac"])
 
     ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
-    ao.samples = 8
+    ao.samples = 4
     ao.inputs["Distance"].default_value = 0.85
 
     m1 = nt.nodes.new("ShaderNodeMix")
@@ -205,7 +205,7 @@ def _make_sd_autumn_foliage_material(name: str, base_hex: str, val_mult: float =
 
     # AO at cluster roots & crevices
     ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
-    ao.samples = 8
+    ao.samples = 4
     ao.inputs["Distance"].default_value = 1.15
     ao_ramp = nt.nodes.new("ShaderNodeValToRGB")
     ao_ramp.color_ramp.elements[0].position = 0.18
@@ -688,6 +688,7 @@ def build_sd_riverbank_grass(col_sd, bank_l, bank_r, raycast_fn):
             obj.scale = (sc_xy, sc_xy, sc_z)
             obj.data.materials.clear()
             obj.data.materials.append(grass_mats[(idx + ci) % len(grass_mats)])
+            obj.visible_shadow = False
             _link_obj(obj, col_sd)
             created.append(obj)
             idx += 1
@@ -802,7 +803,7 @@ def _make_sd_thatch_material(name: str, light_hex: str, dark_hex: str):
     nt.links.new(s2rgb.outputs["Color"], toon.inputs["Fac"])
 
     ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
-    ao.samples = 8
+    ao.samples = 4
     ao.inputs["Distance"].default_value = 0.90
 
     m1 = nt.nodes.new("ShaderNodeMix")
@@ -906,7 +907,7 @@ def _make_sd_dutch_brick_material(name: str, brick_hex1: str, brick_hex2: str, m
     nt.links.new(s2rgb.outputs["Color"], toon.inputs["Fac"])
 
     ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
-    ao.samples = 8
+    ao.samples = 4
     ao.inputs["Distance"].default_value = 0.75
 
     m1 = nt.nodes.new("ShaderNodeMix")
@@ -1190,6 +1191,7 @@ def build_sd_giethoorn_cottages(col_sd, cottage_specs):
                     loc=(bx, fy - 0.15, wz - 0.055),
                     mat=mat_blooms[(idx + wi + bi) % len(mat_blooms)], col=col_sd,
                 )
+                bl.visible_shadow = False
                 bl.parent = parent
 
         # 6) Climbing Ivy / Vine on solid brick corner — STRICTLY CLEAR of all windows!
@@ -1204,6 +1206,7 @@ def build_sd_giethoorn_cottages(col_sd, cottage_specs):
                     f"SD_{cname}_vine_{vi}", (vr, 0.055, vr * 0.85), subdiv=1,
                     loc=(vx, fy - 0.075, vz), mat=mat_vine, col=col_sd,
                 )
+                vc.visible_shadow = False
                 vc.parent = parent
 
         # 7) Visible Side/Gable Wall Details (>= 3 distinct elements: gable window + shutters + flower box + timber trim!)
